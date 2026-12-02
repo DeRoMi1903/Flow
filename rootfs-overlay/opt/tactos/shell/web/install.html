@@ -524,15 +524,32 @@ async function startInstall(){
   const log = document.getElementById('prog-log');
   let lastText = '';
 
+  let lastChange = Date.now();
+  let lastPct = -1;
+
   const timer = setInterval(async ()=>{
     const s = await api('/api/install/status');
     bar.style.width = (s.pct || 0) + '%';
     pct.textContent = (s.pct || 0) + '%';
+
+    if ((s.pct || 0) !== lastPct) { lastPct = s.pct || 0; lastChange = Date.now(); }
     if (s.text && s.text !== lastText){
       lastText = s.text;
+      lastChange = Date.now();
       log.textContent += (log.textContent ? '\n' : '') + s.text;
       log.scrollTop = log.scrollHeight;
     }
+
+    // A dead installer used to leave the bar at 1% forever. Say so.
+    if (!s.done && Date.now() - lastChange > 45000){
+      clearInterval(timer);
+      S.installing = false;
+      finish(false, 'Установщик не отвечает (' + pct.textContent +
+             '). Последний шаг: ' + (s.text || '—') +
+             '. Журнал: /tmp/tactos-install.log и /tmp/tactos-install.out');
+      return;
+    }
+
     if (s.done){
       clearInterval(timer);
       S.installing = false;

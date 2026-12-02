@@ -70,7 +70,7 @@ CORE_PKGS=(
   fonts-dejavu-core fonts-noto-core
   linux-image-amd64 initramfs-tools
   openssh-server
-  partclone gdisk dosfstools e2fsprogs
+  partclone gdisk parted dosfstools e2fsprogs util-linux coreutils
   grub-efi-amd64-bin grub-pc-bin os-prober
   systemd-boot-efi
 )
@@ -311,6 +311,14 @@ chmod 644 /opt/tactos/tools/*.py 2>/dev/null || true
 chmod 755 /opt/tactos/tools/*.py
 chown -R touch:touch /home/touch
 chown root:root /opt/tactos -R
+
+# The wizard runs as 'touch' but must partition disks. Grant exactly the
+# installer, nothing else.
+cat > /etc/sudoers.d/tactos-install <<'EOF'
+touch ALL=(root) NOPASSWD: /usr/local/bin/tactos-install
+EOF
+chmod 440 /etc/sudoers.d/tactos-install
+chown root:root /etc/sudoers.d/tactos-install
 # version marker read by the update centre
 echo "1.0.0" > /etc/tactos-version
 chmod 644 /etc/tactos-version

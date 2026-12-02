@@ -67,8 +67,42 @@ def fail(msg):
     sys.exit(1)
 
 
+class Result:
+    """Tiny stand-in so a missing binary never crashes the installer."""
+    def __init__(self, rc=127, out="", err=""):
+        self.returncode = rc
+        self.stdout = out
+        self.stderr = err
+
+
 def run(cmd, **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    except FileNotFoundError:
+        msg = "команда не найдена: %s" % (cmd[0] if cmd else "?")
+        print("WARN:", msg, flush=True)
+        return Result(127, "", msg)
+    except Exception as exc:  # noqa: BLE001
+        print("WARN: %s -> %s" % (cmd, exc), flush=True)
+        return Result(1, "", str(exc))
+
+
+def need(cmd, why):
+    """Fail loudly and early when a required tool is missing."""
+    from shutil import which
+    if which(cmd) is None:
+        fail("В системе нет %s (%s). Установка невозможна." % (cmd, why))
+
+
+def run_root(cmd, **kw):
+    """Like run(), but re-executes through sudo when not root.
+
+    The shell runs as the unprivileged user, so every disk operation has to
+    escalate. Checking here keeps the call sites readable.
+    """
+    if os.geteuid() == 0:
+        return run(cmd, **kw)
+    return run(["sudo", "-n"] + cmd, **kw)
 
 
 # ------------------------------------------------------------------ disks
@@ -115,15 +149,15 @@ def partition(disk):
         "start=1MiB, size=512MiB, type=uefi, name=ESP\n"
         "type=linux, name=TactOS\n"
     )
-    p = run(["sgdisk", "--zap-all", disk])
+    p = run_root(["sgdisk", "--zap-all", disk])
     if p.returncode != 0:
         # some drives carry a stale GPT header; zap twice is the usual fix
-        run(["sgdisk", "--zap-all", disk])
-    p = run(["sgdisk"] + ["-n", "1:1MiB:+512MiB", "-t", "1:ef00", "-c", "1:ESP",
-                          "-n", "2:0:0", "-t", "2:8300", "-c", "2:TactOS", disk])
+        run_root(["sgdisk", "--zap-all", disk])
+    p = run_root(["sgdisk"] + ["-n", "1:1MiB:+512MiB", "-t", "1:ef00", "-c", "1:ESP",
+                               "-n", "2:0:0", "-t", "2:8300", "-c", "2:TactOS", disk])
     if p.returncode != 0:
         fail("Не удалось разметить диск: " + (p.stderr or p.stdout))
-    run(["partprobe", disk])
+    run_root(["partprobe", disk])
     time.sleep(1)
 
     base = os.path.basename(disk)
@@ -138,10 +172,10 @@ def partition(disk):
 
 def format_parts(esp, root):
     log("Форматирование (ESP fat32, корень ext4)…", pct=14, step=3)
-    p = run(["mkfs.vfat", "-F32", "-n", "TACTOS_ESP", esp])
+    p = run_root(["mkfs.vfat", "-F32", "-n", "TACTOS_ESP", esp])
     if p.returncode != 0:
         fail("mkfs.vfat: " + p.stderr)
-    p = run(["mkfs.ext4", "-F", "-L", "TactOS", root])
+    p = run_root(["mkfs.ext4", "-F", "-L", "TactOS", root])
     if p.returncode != 0:
         fail("mkfs.ext4: " + p.stderr)
 
@@ -150,7 +184,7 @@ def format_parts(esp, root):
 def rsync_system(root):
     log("Копирование системы на диск (займёт 5–15 минут)…", pct=20, step=4)
     os.makedirs("/mnt/tactos", exist_ok=True)
-    if run(["mount", root, "/mnt/tactos"]).returncode != 0:
+    if run_root(["mount", root, "/mnt/tactos"]).returncode != 0:
         fail("Не удалось смонтировать новый раздел")
     for d in ("proc", "sys", "dev", "run", "tmp", "mnt", "media", "boot/efi"):
         os.makedirs(os.path.join("/mnt/tactos", d), exist_ok=True)
@@ -161,16 +195,55 @@ def rsync_system(root):
         cmd += ["--exclude", e]
     cmd += ["/", "/mnt/tactos/"]
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+    # rsync messages and --info=progress2 both come out on this pipe, but rsync
+    # buffers them when stdout is not a tty and separates updates with \r,
+    # so read bytes one by one and split on either terminator.
+    proc = subprocess.Popen((["sudo", "-n"] if os.geteuid() else []) + cmd,
+                            stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, bufsize=1)
-    for line in proc.stdout:
-        m = re.search(r"(\d+)%", line)
-        if m:
-            # rsync progress 0..100 -> overall 20..85
-            log("", pct=20 + int(int(m.group(1)) * 0.65), step=4)
+    buf = ""
+    last_pct = -1
+    while True:
+        ch = proc.stdout.read(1)
+        if not ch:
+            break
+        if ch in ("\r", "\n"):
+            m = re.search(r"(\d+)%", buf)
+            if m:
+                p = int(m.group(1))
+                if p != last_pct:
+                    last_pct = p
+                    log("Копирование: %d%%" % p, pct=20 + int(p * 0.65), step=4)
+            elif buf.strip():
+                low = buf.lower()
+                if "error" in low or "failed" in low or "cannot" in low:
+                    log("rsync: " + buf.strip()[:200])
+            buf = ""
+        else:
+            buf += ch
     proc.wait()
-    if proc.returncode != 0:
-        fail("rsync завершился с ошибкой")
+    rc = proc.returncode
+    # 0 = ok, 24 = "some files vanished" (live system churn) - both fine.
+    # 23 = partial transfer: fatal, otherwise the disk gets an incomplete system.
+    if rc not in (0, 24):
+        fail("Копирование прервано (rsync код %s). "
+             "Проверьте свободное место на диске и журнал /tmp/tactos-install.out" % rc)
+    log("Копирование завершено", pct=85, step=4)
+
+
+def write_root(path, text):
+    """Write a file inside the target root, escalating when needed."""
+    if os.geteuid() == 0:
+        with open(path, "w") as f:
+            f.write(text)
+        return
+    tmp = tempfile.NamedTemporaryFile("w", delete=False, suffix=".tmp")
+    try:
+        tmp.write(text); tmp.close()
+        run(["sudo", "-n", "install", "-m", "644", tmp.name, path])
+    finally:
+        try: os.unlink(tmp.name)
+        except OSError: pass
 
 
 def make_fstab(esp, root):
@@ -185,9 +258,7 @@ def make_fstab(esp, root):
         "UUID=%s  /boot/efi  vfat   umask=0077         0 1\n"
         "tmpfs     /tmp       tmpfs  defaults,nosuid,nodev,size=2G  0 0\n"
     ) % (root_uuid, esp_uuid)
-    with open("/mnt/tactos/etc/fstab", "w") as f:
-        f.write(fstab)
-    # the live system keeps /etc/fstab empty; the copy on disk is the real one
+    write_root("/mnt/tactos/etc/fstab", fstab)
 
 
 def install_grub(esp, root, disk):
@@ -197,18 +268,18 @@ def install_grub(esp, root, disk):
         src = "/" + d
         dst = os.path.join("/mnt/tactos", d)
         os.makedirs(dst, exist_ok=True)
-        run(["mount", "--bind", src, dst])
+        run_root(["mount", "--bind", src, dst])
 
     # UEFI: grub-install can reach the ESP through the bind-mounted tree
     if os.path.exists("/sys/firmware/efi"):
-        p = run(["chroot", "/mnt/tactos", "grub-install", "--target=x86_64-efi",
+        p = run_root(["chroot", "/mnt/tactos", "grub-install", "--target=x86_64-efi",
                  "--efi-directory=/boot/efi", "--bootloader-id=TactOS",
                  "--recheck", "--no-nvram"])
         if p.returncode != 0:
             log("Предупреждение UEFI: " + (p.stderr or "")[:300])
     else:
         # BIOS: install to the protective MBR of the GPT disk
-        p = run(["chroot", "/mnt/tactos", "grub-install", "--target=i386-pc",
+        p = run_root(["chroot", "/mnt/tactos", "grub-install", "--target=i386-pc",
                  "--recheck", disk])
         if p.returncode != 0:
             log("Предупреждение BIOS: " + (p.stderr or "")[:300])
@@ -232,9 +303,8 @@ menuentry "TactOS — безопасный режим" {
     root_uuid = run(["blkid", "-s", "UUID", "-o", "value", root]).stdout.strip()
     grubcfg = grubcfg.replace("__ROOT_UUID__", root_uuid)
 
-    os.makedirs("/mnt/tactos/boot/grub", exist_ok=True)
-    with open("/mnt/tactos/boot/grub/grub.cfg", "w") as f:
-        f.write(grubcfg)
+    run_root(["mkdir", "-p", "/mnt/tactos/boot/grub"])
+    write_root("/mnt/tactos/boot/grub/grub.cfg", grubcfg)
 
     # the kernel on disk is not named vmlinuz; make stable symlinks
     kernels = sorted(glob.glob("/mnt/tactos/boot/vmlinuz-*"))
@@ -246,12 +316,10 @@ menuentry "TactOS — безопасный режим" {
         fail("В установленной системе нет initrd")
     for link, target in (("vmlinuz", k), ("initrd.img", initrds[-1])):
         dst = os.path.join("/mnt/tactos/boot", link)
-        if os.path.lexists(dst):
-            os.unlink(dst)
-        os.symlink(os.path.basename(target), dst)
+        run_root(["ln", "-sfn", os.path.basename(target), dst])
 
     for d in ("dev/pts", "dev", "proc", "sys"):
-        run(["umount", "-l", os.path.join("/mnt/tactos", d)])
+        run_root(["umount", "-l", os.path.join("/mnt/tactos", d)])
 
 
 def mark_installed(esp, account):
@@ -268,57 +336,53 @@ def mark_installed(esp, account):
         old_home = "/mnt/tactos/home/touch"
         new_home = "/mnt/tactos/home/" + user
         if os.path.isdir(old_home) and not os.path.exists(new_home):
-            os.rename(old_home, new_home)
-        os.makedirs(new_home, exist_ok=True)
-        run(["chroot", "/mnt/tactos", "usermod", "-l", user, "-d", new_home,
-             "-m", "touch"])
-        run(["chroot", "/mnt/tactos", "groupmod", "-n", user, "touch"])
+            run_root(["mv", old_home, new_home])
+        run_root(["mkdir", "-p", new_home])
+        run_root(["chroot", "/mnt/tactos", "usermod", "-l", user, "-d", new_home,
+                  "-m", "touch"])
+        run_root(["chroot", "/mnt/tactos", "groupmod", "-n", user, "touch"])
 
     # ---- password (empty means passwordless login, handy on touch panels)
     if password:
-        p = run(["chroot", "/mnt/tactos", "chpasswd"],
+        p = run_root(["chroot", "/mnt/tactos", "chpasswd"],
                 input="%s:%s\nroot:%s\n" % (user, password, password))
         if p.returncode != 0:
             log("Предупреждение: пароль не установлен")
     else:
-        run(["chroot", "/mnt/tactos", "passwd", "-d", user])
-        run(["chroot", "/mnt/tactos", "passwd", "-d", "root"])
+        run_root(["chroot", "/mnt/tactos", "passwd", "-d", user])
+        run_root(["chroot", "/mnt/tactos", "passwd", "-d", "root"])
 
     # ---- hostname
-    with open("/mnt/tactos/etc/hostname", "w") as f:
-        f.write(host + "\n")
-    with open("/mnt/tactos/etc/hosts", "w") as f:
-        f.write("127.0.0.1 localhost\n127.0.1.1 %s\n" % host)
+    write_root("/mnt/tactos/etc/hostname", host + "\n")
+    write_root("/mnt/tactos/etc/hosts", "127.0.0.1 localhost\n127.0.1.1 %s\n" % host)
 
     # ---- locale + keyboard layout chosen in the wizard
     locale = {"ru": "ru_RU.UTF-8", "en": "en_US.UTF-8", "de": "de_DE.UTF-8",
               "fr": "fr_FR.UTF-8", "es": "es_ES.UTF-8", "tr": "tr_TR.UTF-8",
               "uk": "uk_UA.UTF-8", "zh": "zh_CN.UTF-8"}.get(lang, "en_US.UTF-8")
-    with open("/mnt/tactos/etc/locale.conf", "w") as f:
-        f.write("LANG=%s\n" % locale)
-    with open("/mnt/tactos/etc/default/keyboard", "w") as f:
-        f.write('XKBMODEL="pc105"\nXKBLAYOUT="%s,%s"\nXKBOPTIONS="grp:win_space_toggle"\n'
-                % (keymap, "us" if keymap != "us" else "ru"))
+    write_root("/mnt/tactos/etc/locale.conf", "LANG=%s\n" % locale)
+    write_root("/mnt/tactos/etc/default/keyboard",
+               'XKBMODEL="pc105"\nXKBLAYOUT="%s,%s"\nXKBOPTIONS="grp:win_space_toggle"\n'
+               % (keymap, "us" if keymap != "us" else "ru"))
     if os.path.exists("/mnt/tactos/usr/local/bin/tactos-firstboot"):
-        os.chmod("/mnt/tactos/usr/local/bin/tactos-firstboot", 0o755)
+        run_root(["chmod", "755", "/mnt/tactos/usr/local/bin/tactos-firstboot"])
     # touch the marker read by the shell at boot
-    with open("/mnt/tactos/etc/tactos-installed", "w") as f:
-        f.write("installed=1\n")
+    write_root("/mnt/tactos/etc/tactos-installed", "installed=1\n")
     # autologin is nice for a touch device but must exist on the disk copy
-    os.makedirs("/mnt/tactos/etc/systemd/system/getty@tty1.service.d", exist_ok=True)
-    with open("/mnt/tactos/etc/systemd/system/getty@tty1.service.d/autologin.conf",
-              "w") as f:
-        f.write("[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s "
-                "--noclear %%I $TERM\n" % user)
+    run_root(["mkdir", "-p", "/mnt/tactos/etc/systemd/system/getty@tty1.service.d"])
+    write_root("/mnt/tactos/etc/systemd/system/getty@tty1.service.d/autologin.conf",
+               "[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s "
+               "--noclear %%I $TERM\n" % user)
     # enable the graphic target so the shell starts at boot
-    run(["chroot", "/mnt/tactos", "systemctl", "set-default", "graphical.target"])
-    run(["chroot", "/mnt/tactos", "systemctl", "enable",
-         "NetworkManager", "tactos-shell.service"])
+    run_root(["chroot", "/mnt/tactos", "systemctl", "set-default", "graphical.target"])
+    # the GUI has no unit of its own: getty autologin -> .bash_profile -> startx
+    run_root(["chroot", "/mnt/tactos", "systemctl", "enable",
+              "NetworkManager", "getty@tty1.service"])
 
 
 def cleanup():
-    run(["umount", "-l", "/mnt/tactos/boot/efi"])
-    run(["umount", "-l", "/mnt/tactos"])
+    run_root(["umount", "-l", "/mnt/tactos/boot/efi"])
+    run_root(["umount", "-l", "/mnt/tactos"])
     try:
         os.rmdir("/mnt/tactos")
     except OSError:
@@ -362,6 +426,19 @@ def main():
     log("Подготовка…", pct=2, step=1)
     STATE["disk"] = disk
 
+    # Every one of these is required; a missing binary used to kill the process
+    # silently and leave the wizard at 1 % forever.
+    need("sgdisk", "разметка диска")
+    need("mkfs.ext4", "файловая система")
+    need("mkfs.vfat", "EFI-раздел")
+    need("rsync", "копирование системы")
+    need("blkid", "идентификаторы разделов")
+    if os.geteuid() != 0:
+        rr = run(["sudo", "-n", "true"])
+        if rr.returncode != 0:
+            fail("Установщику нужны права root. Запустите через sudo "
+                 "или настройте sudoers для пользователя.")
+
     # safety: never install over the device we are booting from
     try:
         rootdev = run(["findmnt", "-n", "-o", "SOURCE", "/"]).stdout.strip()
@@ -384,4 +461,18 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        STATE.update(done=True, ok=False,
+                     error="Внутренняя ошибка установщика: %s" % exc)
+        try:
+            with open(LOG, "w") as f:
+                json.dump(STATE, f, ensure_ascii=False)
+        except OSError:
+            pass
+        sys.exit(1)

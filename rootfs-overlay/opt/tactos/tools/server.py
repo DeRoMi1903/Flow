@@ -800,10 +800,34 @@ class Api(BaseHTTPRequestHandler):
                 pw = body.get("password") or ""
                 if pw:
                     cmd += ["--password", str(pw)]
-                subprocess.Popen(cmd,
-                                 stdout=open("/tmp/tactos-install.out", "a"),
-                                 stderr=subprocess.STDOUT,
-                                 start_new_session=True)
+                # escalate: the wizard page runs as the unprivileged user
+                full = cmd if os.geteuid() == 0 else (["sudo", "-n"] + cmd)
+                logf = open("/tmp/tactos-install.out", "a")
+                proc = subprocess.Popen(full, stdout=logf, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
+                # watchdog: if the child dies, publish that instead of a frozen 1 %
+                proc.wait()
+                rc = proc.returncode
+                if rc != 0:
+                    try:
+                        with open("/tmp/tactos-install.log") as f:
+                            st = json.load(f)
+                    except Exception:  # noqa: BLE001
+                        st = {}
+                    if not st.get("done"):
+                        tail = ""
+                        try:
+                            with open("/tmp/tactos-install.out") as f:
+                                tail = "".join(f.readlines()[-12:])[-1200:]
+                        except OSError:
+                            pass
+                        st.update(pct=st.get("pct", 0), done=True, ok=False,
+                                  error=(st.get("error") or
+                                         "Установщик завершился с кодом %s" % rc) +
+                                        ("\n" + tail if tail else ""))
+                        with open("/tmp/tactos-install.log", "w") as f:
+                            json.dump(st, f, ensure_ascii=False)
+                INSTALL_STATE["running"] = False
 
             threading.Thread(target=_install, daemon=True).start()
             return self._json({"ok": True})
