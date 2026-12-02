@@ -757,7 +757,12 @@ const DESK = [
   {nm:'Документы', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Documents');}},
   {nm:'Загрузки',  ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Downloads');}},
   {nm:'Изображения', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Pictures');}},
-  {nm:'Установить TactOS', ic:svgDisk(44), act:()=>openSetup(), liveOnly:true, setupEntry:true}
+  {nm:'Установить TactOS', ic:svgDisk(44), act:()=>{
+      // leave the live desktop and hand the screen to the wizard
+      fetch('/api/ui/open', {method:'POST',
+        body: JSON.stringify({window:'installer-mode'})});
+      location.href = '/install';
+    }, liveOnly:true, setupEntry:true}
 ];
 function renderDesktopDesktop(){
   const d = $('#desktop'); d.innerHTML='';

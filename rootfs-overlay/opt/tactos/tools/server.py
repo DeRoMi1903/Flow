@@ -792,13 +792,18 @@ class Api(BaseHTTPRequestHandler):
             INSTALL_STATE.update(running=True, dev=dev)
 
             def _install():
-                try:
-                    subprocess.Popen(["python3", INSTALLER_BIN, "--disk", dev],
-                                     stdout=open("/tmp/tactos-install.out", "a"),
-                                     stderr=subprocess.STDOUT,
-                                     start_new_session=True)
-                finally:
-                    pass
+                cmd = ["python3", INSTALLER_BIN, "--disk", dev,
+                       "--user", str(body.get("user") or "touch"),
+                       "--hostname", str(body.get("hostname") or "tactos"),
+                       "--lang", str(body.get("lang") or "ru"),
+                       "--keymap", str(body.get("keymap") or "us")]
+                pw = body.get("password") or ""
+                if pw:
+                    cmd += ["--password", str(pw)]
+                subprocess.Popen(cmd,
+                                 stdout=open("/tmp/tactos-install.out", "a"),
+                                 stderr=subprocess.STDOUT,
+                                 start_new_session=True)
 
             threading.Thread(target=_install, daemon=True).start()
             return self._json({"ok": True})

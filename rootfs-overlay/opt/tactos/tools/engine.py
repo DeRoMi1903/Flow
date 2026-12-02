@@ -467,7 +467,13 @@ def main():
     ucm.add_script(script)
 
     view = WebKit2.WebView.new_with_user_content_manager(ucm)
-    view.set_background_color(Gdk.RGBA(red=0.027, green=0.043, blue=0.078, alpha=1))
+    # The installer owns the screen: pure black behind it, no desktop showing
+    # through. Detected from the kernel cmdline by tactos-session.
+    installer_mode = os.environ.get("TACTOS_INSTALLER") == "1"
+    if installer_mode:
+        view.set_background_color(Gdk.RGBA(red=0.0, green=0.0, blue=0.0, alpha=1))
+    else:
+        view.set_background_color(Gdk.RGBA(red=0.027, green=0.043, blue=0.078, alpha=1))
 
     settings = view.get_settings()
     for prop, val in (
@@ -535,7 +541,7 @@ def main():
     view.connect("load-changed", selftest)
 
     def on_delete(*_a):
-        return True  # never close the shell window
+        return True  # never close the shell window (works for the installer too)
 
     win.connect("delete-event", on_delete)
     win.add(view)
@@ -547,7 +553,7 @@ def main():
     win.show_all()
     win.fullscreen()
 
-    start = os.environ.get("TACTOS_URL", "/")
+    start = os.environ.get("TACTOS_URL", "/install" if installer_mode else "/")
 
     def debug_console(console, level, message, line, col):
         if os.environ.get("TACTOS_DEBUG"):

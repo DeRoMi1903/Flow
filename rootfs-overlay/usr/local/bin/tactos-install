@@ -254,9 +254,51 @@ menuentry "TactOS — безопасный режим" {
         run(["umount", "-l", os.path.join("/mnt/tactos", d)])
 
 
-def mark_installed(esp):
+def mark_installed(esp, account):
     """Turn the live system into a normal installed one."""
     log("Настройка установленной системы…", pct=92, step=7)
+    user = account.get("user") or "touch"
+    password = account.get("password") or ""
+    host = account.get("hostname") or "tactos"
+    lang = account.get("lang") or "ru"
+    keymap = account.get("keymap") or "us"
+
+    # ---- account (the wizard may name it anything; keep /home/<user>)
+    if user != "touch":
+        old_home = "/mnt/tactos/home/touch"
+        new_home = "/mnt/tactos/home/" + user
+        if os.path.isdir(old_home) and not os.path.exists(new_home):
+            os.rename(old_home, new_home)
+        os.makedirs(new_home, exist_ok=True)
+        run(["chroot", "/mnt/tactos", "usermod", "-l", user, "-d", new_home,
+             "-m", "touch"])
+        run(["chroot", "/mnt/tactos", "groupmod", "-n", user, "touch"])
+
+    # ---- password (empty means passwordless login, handy on touch panels)
+    if password:
+        p = run(["chroot", "/mnt/tactos", "chpasswd"],
+                input="%s:%s\nroot:%s\n" % (user, password, password))
+        if p.returncode != 0:
+            log("Предупреждение: пароль не установлен")
+    else:
+        run(["chroot", "/mnt/tactos", "passwd", "-d", user])
+        run(["chroot", "/mnt/tactos", "passwd", "-d", "root"])
+
+    # ---- hostname
+    with open("/mnt/tactos/etc/hostname", "w") as f:
+        f.write(host + "\n")
+    with open("/mnt/tactos/etc/hosts", "w") as f:
+        f.write("127.0.0.1 localhost\n127.0.1.1 %s\n" % host)
+
+    # ---- locale + keyboard layout chosen in the wizard
+    locale = {"ru": "ru_RU.UTF-8", "en": "en_US.UTF-8", "de": "de_DE.UTF-8",
+              "fr": "fr_FR.UTF-8", "es": "es_ES.UTF-8", "tr": "tr_TR.UTF-8",
+              "uk": "uk_UA.UTF-8", "zh": "zh_CN.UTF-8"}.get(lang, "en_US.UTF-8")
+    with open("/mnt/tactos/etc/locale.conf", "w") as f:
+        f.write("LANG=%s\n" % locale)
+    with open("/mnt/tactos/etc/default/keyboard", "w") as f:
+        f.write('XKBMODEL="pc105"\nXKBLAYOUT="%s,%s"\nXKBOPTIONS="grp:win_space_toggle"\n'
+                % (keymap, "us" if keymap != "us" else "ru"))
     if os.path.exists("/mnt/tactos/usr/local/bin/tactos-firstboot"):
         os.chmod("/mnt/tactos/usr/local/bin/tactos-firstboot", 0o755)
     # touch the marker read by the shell at boot
@@ -266,8 +308,8 @@ def mark_installed(esp):
     os.makedirs("/mnt/tactos/etc/systemd/system/getty@tty1.service.d", exist_ok=True)
     with open("/mnt/tactos/etc/systemd/system/getty@tty1.service.d/autologin.conf",
               "w") as f:
-        f.write("[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin touch "
-                "--noclear %I $TERM\n")
+        f.write("[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s "
+                "--noclear %%I $TERM\n" % user)
     # enable the graphic target so the shell starts at boot
     run(["chroot", "/mnt/tactos", "systemctl", "set-default", "graphical.target"])
     run(["chroot", "/mnt/tactos", "systemctl", "enable",
@@ -290,12 +332,29 @@ def main():
         return
 
     if "--disk" not in sys.argv:
-        print("usage: tactos-install --disk [--list]")
+        print("usage: tactos-install --disk DEV [--user NAME] [--password PW] "
+              "[--hostname HOST] [--lang L] [--keymap K] [--list]")
         sys.exit(2)
     try:
         disk = sys.argv[sys.argv.index("--disk") + 1]
     except IndexError:
         fail("Не указан диск")
+
+    def opt(name, default=""):
+        if name in sys.argv:
+            try:
+                return sys.argv[sys.argv.index(name) + 1]
+            except IndexError:
+                return default
+        return default
+
+    ACCOUNT = {
+        "user": opt("--user", "touch"),
+        "password": opt("--password", ""),
+        "hostname": opt("--hostname", "tactos") or "tactos",
+        "lang": opt("--lang", "ru"),
+        "keymap": opt("--keymap", "us"),
+    }
 
     if not os.path.exists(disk):
         fail("Диск %s не найден" % disk)
@@ -316,7 +375,7 @@ def main():
     rsync_system(root)
     make_fstab(esp, root)
     install_grub(esp, root, disk)
-    mark_installed(esp)
+    mark_installed(esp, ACCOUNT)
     cleanup()
 
     STATE.update(pct=100, step=9, text="Установка завершена",

@@ -24,6 +24,31 @@ fi
 # hide text cursor
 xsetroot -cursor_name left_ptr 2>/dev/null || true
 
+# ---- installer boot? -------------------------------------------------------
+# The ISO ships with tactos.install=1 on the kernel cmdline. In that case the
+# screen belongs to the wizard alone: no desktop, no taskbar, black background.
+INSTALLER=0
+if grep -q 'tactos.install=1' /proc/cmdline 2>/dev/null; then
+    INSTALLER=1
+fi
+# an installed system never shows the wizard again
+[ -e /etc/tactos-installed ] && INSTALLER=0
+
+if [ "$INSTALLER" = "1" ]; then
+    xsetroot -solid black 2>/dev/null || true
+    export TACTOS_INSTALLER=1
+    export TACTOS_URL=/install
+    # no window manager: the wizard is a single fullscreen window
+    while :; do
+        PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 /opt/tactos/tools/engine.py \
+            >>/tmp/tactos-engine.log 2>&1
+        # window closed or crashed -> restart unless the system got installed
+        [ -e /etc/tactos-installed ] && break
+        sleep 1
+    done
+    exit 0
+fi
+
 # window manager for Wine / app windows
 command -v openbox >/dev/null && openbox --config-file /etc/xdg/openbox/rc.xml >/dev/null 2>&1 &
 
