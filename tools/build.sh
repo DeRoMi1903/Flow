@@ -69,8 +69,13 @@ chroot "$CHROOT" /bin/bash /builder/config/setup.sh
 
 echo "=== [4/6] squashfs ==="
 # проверка, что ключевые компоненты действительно в системе
+# Boot-critical tools: without these the installer claims success and the
+# machine never boots (this is exactly what happened in build-9, where
+# grub2-common was missing from the package list).
 for f in usr/bin/Xorg usr/bin/openbox opt/tactos/tools/server.py \
-         opt/tactos/shell/web/index.html usr/local/bin/tactos-launch; do
+         opt/tactos/shell/web/index.html usr/local/bin/tactos-launch \
+         usr/local/bin/tactos-install usr/sbin/grub-install usr/sbin/sgdisk \
+         usr/bin/rsync usr/bin/sudo usr/bin/python3 usr/sbin/mkfs.vfat; do
   if [ ! -e "$CHROOT/$f" ]; then
     echo "FATAL: в корневой системе отсутствует /$f — сборка прервана" >&2
     exit 1
