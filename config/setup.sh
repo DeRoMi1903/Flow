@@ -315,7 +315,13 @@ chown root:root /opt/tactos -R
 # The wizard runs as 'touch' but must partition disks. Grant exactly the
 # installer, nothing else.
 cat > /etc/sudoers.d/tactos-install <<'EOF'
+# The wizard asks the backend to run the installer, and the backend calls
+# `sudo -n python3 /usr/local/bin/tactos-install ...`. sudo matches the *command*
+# (python3), not the script in its arguments, so that form has to be allowed too.
 touch ALL=(root) NOPASSWD: /usr/local/bin/tactos-install
+touch ALL=(root) NOPASSWD: /usr/bin/python3 /usr/local/bin/tactos-install *
+Defaults!/usr/local/bin/tactos-install !requiretty
+Defaults!/usr/bin/python3 !requiretty
 EOF
 chmod 440 /etc/sudoers.d/tactos-install
 chown root:root /etc/sudoers.d/tactos-install

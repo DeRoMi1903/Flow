@@ -677,7 +677,7 @@ class Api(BaseHTTPRequestHandler):
                                "repo": GH_REPO})
         if p == "/api/install/disks":
             try:
-                out = subprocess.run(["python3", INSTALLER_BIN, "--list"],
+                out = subprocess.run(["/usr/bin/python3", INSTALLER_BIN, "--list"],
                                      capture_output=True, text=True, timeout=30)
                 return self._json({"disks": json.loads(out.stdout or "[]")})
             except Exception as exc:  # noqa: BLE001
@@ -745,7 +745,8 @@ class Api(BaseHTTPRequestHandler):
             return self._json({"ok": ok})
 
         if p == "/api/screenshot":
-            import glob, subprocess, time as _t
+            import glob
+            import time as _t
             shot = os.path.join(os.path.expanduser("~touch"), "Pictures",
                                 "shot-%s.png" % _t.strftime("%Y%m%d-%H%M%S"))
             try:
@@ -792,7 +793,12 @@ class Api(BaseHTTPRequestHandler):
             INSTALL_STATE.update(running=True, dev=dev)
 
             def _install():
-                cmd = ["python3", INSTALLER_BIN, "--disk", dev,
+                # NOTE: never `import subprocess` inside this function — it would
+                # shadow the module-level import and every earlier reference
+                # (like this spawn) would raise NameError.
+                # absolute interpreter + absolute script: immune to secure_path
+                # and to `env` resolving a different python3
+                cmd = ["/usr/bin/python3", INSTALLER_BIN, "--disk", dev,
                        "--user", str(body.get("user") or "touch"),
                        "--hostname", str(body.get("hostname") or "tactos"),
                        "--lang", str(body.get("lang") or "ru"),
@@ -802,9 +808,26 @@ class Api(BaseHTTPRequestHandler):
                     cmd += ["--password", str(pw)]
                 # escalate: the wizard page runs as the unprivileged user
                 full = cmd if os.geteuid() == 0 else (["sudo", "-n"] + cmd)
+                sp = "/tmp/tactos-spawn.log"
+                with open(sp, "a") as dbg:
+                    dbg.write("--- %s\n" % time.strftime("%H:%M:%S"))
+                    dbg.write("uid=%s euid=%s\n" % (os.getuid(), os.geteuid()))
+                    dbg.write("cmd=%r\n" % (full,))
                 logf = open("/tmp/tactos-install.out", "a")
-                proc = subprocess.Popen(full, stdout=logf, stderr=subprocess.STDOUT,
-                                        start_new_session=True)
+                try:
+                    proc = subprocess.Popen(full, stdout=logf, stderr=subprocess.STDOUT,
+                                            start_new_session=True)
+                except Exception as exc:  # noqa: BLE001
+                    with open(sp, "a") as dbg:
+                        dbg.write("SPAWN FAILED: %r\n" % (exc,))
+                    st = {"step": 1, "pct": 1, "done": True, "ok": False,
+                          "error": "Не удалось запустить установщик: %s" % exc}
+                    with open("/tmp/tactos-install.log", "w") as f:
+                        json.dump(st, f, ensure_ascii=False)
+                    INSTALL_STATE["running"] = False
+                    return
+                with open(sp, "a") as dbg:
+                    dbg.write("pid=%s\n" % proc.pid)
                 # watchdog: if the child dies, publish that instead of a frozen 1 %
                 proc.wait()
                 rc = proc.returncode

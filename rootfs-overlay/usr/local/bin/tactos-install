@@ -87,6 +87,16 @@ def run(cmd, **kw):
         return Result(1, "", str(exc))
 
 
+# Installer tools live in /usr/sbin or /sbin on Debian, and those directories are
+# NOT on PATH for a plain login shell (mkfs.*, sgdisk, partprobe, losetup ...).
+# Without this every `which()` check reports a false "missing tool" and every
+# bare command name dies with ENOENT. Keep it first so children inherit it.
+for _d in ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin",
+           "/sbin", "/bin"):
+    if _d not in os.environ.get("PATH", "").split(":"):
+        os.environ["PATH"] = _d + ":" + os.environ.get("PATH", "")
+
+
 def need(cmd, why):
     """Fail loudly and early when a required tool is missing."""
     from shutil import which
@@ -153,20 +163,35 @@ def partition(disk):
     if p.returncode != 0:
         # some drives carry a stale GPT header; zap twice is the usual fix
         run_root(["sgdisk", "--zap-all", disk])
-    p = run_root(["sgdisk"] + ["-n", "1:1MiB:+512MiB", "-t", "1:ef00", "-c", "1:ESP",
-                               "-n", "2:0:0", "-t", "2:8300", "-c", "2:TactOS", disk])
+    # Three partitions: firmware needs the ESP, and a BIOS boot needs a
+    # 1 MiB "BIOS boot" partition — without it grub-install refuses to work on
+    # GPT ("will not proceed with blocklists") and the machine cannot boot.
+    # Partition 3 takes the rest of the disk.
+    p = run_root(["sgdisk"] + [
+        "-n", "1:1MiB:+512MiB", "-t", "1:ef00", "-c", "1:ESP",
+        "-n", "2:0:+1MiB", "-t", "2:ef02", "-c", "2:BIOSBOOT",
+        "-n", "3:0:0", "-t", "3:8300", "-c", "3:TactOS", disk])
     if p.returncode != 0:
         fail("Не удалось разметить диск: " + (p.stderr or p.stdout))
-    run_root(["partprobe", disk])
+    # Re-read the partition table. partprobe is the usual tool, but the image
+    # only guarantees util-linux, so fall back instead of dying.
+    from shutil import which as _which
+    if _which("partprobe"):
+        run_root(["partprobe", disk])
+    elif _which("partx"):
+        run_root(["partx", "-u", disk])
+    else:
+        run_root(["udevadm", "settle"])
+
     time.sleep(1)
 
     base = os.path.basename(disk)
     parts = sorted(p for p in glob.glob("/sys/block/%s/%s*" % (base, base))
                    if re.search(r"[0-9]$", p))
-    if len(parts) < 2:
-        fail("Разделы не появились после разметки")
+    if len(parts) < 3:
+        fail("Разделы не появились после разметки (ожидалось 3)")
     esp = "/dev/" + os.path.basename(parts[0])
-    root = "/dev/" + os.path.basename(parts[1])
+    root = "/dev/" + os.path.basename(parts[2])
     return esp, root
 
 
@@ -189,6 +214,33 @@ def rsync_system(root):
     for d in ("proc", "sys", "dev", "run", "tmp", "mnt", "media", "boot/efi"):
         os.makedirs(os.path.join("/mnt/tactos", d), exist_ok=True)
     os.makedirs("/mnt/tactos/boot/efi", exist_ok=True)
+
+    # Refuse to start copying when the system does not fit: rsync would otherwise
+    # die halfway with a cryptic "Broken pipe (32)" and leave a half-written disk.
+    # du -x stays on the source filesystem, so a mounted target or /proc never
+    # inflate the estimate.
+    src_kb = avail_kb = 0
+    log("Проверка свободного места…", pct=20, step=4)
+    p = run(["du", "-skx", "--exclude=/proc", "--exclude=/sys", "--exclude=/dev",
+             "--exclude=/run", "--exclude=/tmp", "--exclude=/var/tmp",
+             "--exclude=/mnt", "--exclude=/media", "--exclude=/lost+found", "/"],
+            timeout=900)
+    try:
+        src_kb = int((p.stdout or "").strip().split("\t")[0].split()[0])
+    except (ValueError, IndexError):
+        src_kb = 0
+    try:
+        sv = os.statvfs("/mnt/tactos")
+        avail_kb = (sv.f_bavail * sv.f_frsize) // 1024
+    except OSError:
+        avail_kb = 0
+    log("Копирование: копируется %d МБ, доступно %d МБ"
+        % (src_kb // 1024, avail_kb // 1024))
+    # 8 % headroom: rsync needs room for hard-link and xattr bookkeeping
+    if src_kb and avail_kb and src_kb * 108 // 100 > avail_kb:
+        fail("Недостаточно места на выбранном диске: нужно ~%d ГБ, доступно %d ГБ. "
+             "Выберите диск побольше."
+             % (src_kb // 1048576 + 1, avail_kb // 1048576))
 
     cmd = ["rsync", "-aHAX", "--info=progress2", "--no-inc-recursive"]
     for e in EXCLUDES:
@@ -263,6 +315,23 @@ def make_fstab(esp, root):
 
 def install_grub(esp, root, disk):
     log("Установка загрузчика GRUB…", pct=88, step=6)
+
+    # The ESP must be mounted at /boot/efi, otherwise grub-install writes its
+    # EFI files into a plain directory on the root filesystem and the firmware
+    # never sees them — the installed system then refuses to boot.
+    esp_mnt = "/mnt/tactos/boot/efi"
+    os.makedirs(esp_mnt, exist_ok=True)
+    if not os.path.ismount(esp_mnt):
+        # try the filesystem type explicitly first: some initramfs images only
+        # autoload vfat when it is named.
+        p = run_root(["mount", "-t", "vfat", esp, esp_mnt])
+        if p.returncode != 0:
+            p = run_root(["mount", esp, esp_mnt])
+        if p.returncode != 0 or not os.path.ismount(esp_mnt):
+            fail("Не удалось смонтировать EFI-раздел (ESP). "
+                 "Проверьте, что модуль ядра vfat доступен: " + (p.stderr or ""))
+    log("EFI-раздел смонтирован в /boot/efi")
+
     # bind mounts into the new root so grub-install can work
     for d in ("dev", "dev/pts", "proc", "sys"):
         src = "/" + d
@@ -277,12 +346,16 @@ def install_grub(esp, root, disk):
                  "--recheck", "--no-nvram"])
         if p.returncode != 0:
             log("Предупреждение UEFI: " + (p.stderr or "")[:300])
+            if not os.path.exists("/mnt/tactos/boot/efi/EFI/TactOS/grubx64.efi"):
+                fail("GRUB не установился на EFI-раздел: " + (p.stderr or "")[:400])
     else:
         # BIOS: install to the protective MBR of the GPT disk
         p = run_root(["chroot", "/mnt/tactos", "grub-install", "--target=i386-pc",
                  "--recheck", disk])
         if p.returncode != 0:
+            # A warning here means an unbootable machine, so treat it as fatal.
             log("Предупреждение BIOS: " + (p.stderr or "")[:300])
+            fail("GRUB не установился на диск (BIOS): " + (p.stderr or "")[:400])
 
     # grub.cfg must point at the real disk, not the live ISO
     grubcfg = '''set timeout=5
@@ -331,16 +404,42 @@ def mark_installed(esp, account):
     lang = account.get("lang") or "ru"
     keymap = account.get("keymap") or "us"
 
-    # ---- account (the wizard may name it anything; keep /home/<user>)
-    if user != "touch":
+    # ---- account
+    # The image normally ships a ready "touch" account, but never assume it:
+    # if it is missing we create the account the wizard asked for.
+    def _exists(name):
+        # Ask the installed system, not the filesystem: a leftover /home/<name>
+        # directory proves nothing about /etc/passwd. run() never raises, so a
+        # missing chroot just counts as "does not exist".
+        return run_root(["chroot", "/mnt/tactos", "id", name]).returncode == 0
+
+    if not _exists("touch"):
+        # -G would abort the whole useradd when one group is missing (netdev is
+        # not present on every image), so create the account plainly and add the
+        # groups one by one below.
+        p = run_root(["chroot", "/mnt/tactos", "useradd", "-m", "-s", "/bin/bash",
+                      "-c", "TactOS user", user])
+        if p.returncode != 0:
+            fail("Не удалось создать пользователя %s: %s" % (user, p.stderr))
+    elif user != "touch":
         old_home = "/mnt/tactos/home/touch"
         new_home = "/mnt/tactos/home/" + user
         if os.path.isdir(old_home) and not os.path.exists(new_home):
             run_root(["mv", old_home, new_home])
         run_root(["mkdir", "-p", new_home])
-        run_root(["chroot", "/mnt/tactos", "usermod", "-l", user, "-d", new_home,
-                  "-m", "touch"])
+        p = run_root(["chroot", "/mnt/tactos", "usermod", "-l", user, "-d", new_home,
+                      "-m", "touch"])
+        if p.returncode != 0:
+            fail("Не удалось переименовать пользователя в %s: %s"
+                 % (user, p.stderr))
         run_root(["chroot", "/mnt/tactos", "groupmod", "-n", user, "touch"])
+
+    # make sure the chosen account can use sudo and the desktop device groups;
+    # create a group first when the image does not have it.
+    for grp in ("sudo", "audio", "video", "plugdev", "netdev", "input", "render"):
+        if run_root(["chroot", "/mnt/tactos", "getent", "group", grp]).returncode != 0:
+            run_root(["chroot", "/mnt/tactos", "groupadd", "-f", grp])
+        run_root(["chroot", "/mnt/tactos", "usermod", "-aG", grp, user])
 
     # ---- password (empty means passwordless login, handy on touch panels)
     if password:
@@ -433,6 +532,11 @@ def main():
     need("mkfs.vfat", "EFI-раздел")
     need("rsync", "копирование системы")
     need("blkid", "идентификаторы разделов")
+    # partprobe OR partx is enough (see the fallback where the table is read).
+    if not any(os.path.exists(p) for p in
+               ("/sbin/partprobe", "/usr/sbin/partprobe",
+                "/sbin/partx", "/usr/sbin/partx")):
+        fail("В системе нет partprobe/partx — не перечитать таблицу разделов.")
     if os.geteuid() != 0:
         rr = run(["sudo", "-n", "true"])
         if rr.returncode != 0:

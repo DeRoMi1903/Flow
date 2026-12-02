@@ -541,7 +541,10 @@ async function startInstall(){
     }
 
     // A dead installer used to leave the bar at 1% forever. Say so.
-    if (!s.done && Date.now() - lastChange > 45000){
+    // 3 minutes: measuring free space with `du` or formatting a slow disk can
+    // legitimately produce no new line for a while. A genuinely dead installer
+    // is caught far sooner by the server-side watchdog.
+    if (!s.done && Date.now() - lastChange > 180000){
       clearInterval(timer);
       S.installing = false;
       finish(false, 'Установщик не отвечает (' + pct.textContent +
