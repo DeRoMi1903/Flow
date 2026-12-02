@@ -48,6 +48,8 @@ jobs:
 
       - name: Show result
         run: |
+          # build.sh runs under sudo -> out/ is root-owned; take it back
+          sudo chown -R "$(id -u):$(id -g)" out/
           ls -lh out/
           sha256sum out/TactOS-1.0-amd64.iso | tee out/SHA256SUMS.txt
           {
