@@ -49,7 +49,16 @@ for fs in proc sys dev dev/pts; do
   mkdir -p "$CHROOT/$fs"
   mountpoint -q "$CHROOT/$fs" || mount --bind "/$fs" "$CHROOT/$fs"
 done
-trap 'umount -Rl "$CHROOT/dev/pts" 2>/dev/null; umount -Rl "$CHROOT/dev" 2>/dev/null; umount -Rl "$CHROOT/sys" 2>/dev/null; umount -Rl "$CHROOT/proc" 2>/dev/null || true' EXIT
+# NOTE: keep the original exit status — a failing umount here once made a
+# successful ISO build report failure (set -e punished the whole trap).
+cleanup_mounts() {
+  umount -Rl "$CHROOT/dev/pts" 2>/dev/null || true
+  umount -Rl "$CHROOT/dev"     2>/dev/null || true
+  umount -Rl "$CHROOT/sys"     2>/dev/null || true
+  umount -Rl "$CHROOT/proc"    2>/dev/null || true
+  return 0
+}
+trap cleanup_mounts EXIT
 rm -f "$CHROOT/etc/resolv.conf"
 cp /etc/resolv.conf "$CHROOT/etc/resolv.conf"
 

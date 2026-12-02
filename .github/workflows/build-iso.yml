@@ -73,6 +73,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${{ github.run_number }}"
+          # an existing tag must not fail the pipeline (re-runs share run numbers)
+          gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes || true
           gh release create "$TAG" \
             --title "TactOS 1.0 — сборка #${{ github.run_number }}" \
             --notes "Автоматически собранный загрузочный образ TactOS 1.0 (Debian 13 live).
