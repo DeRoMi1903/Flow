@@ -1,0 +1,46 @@
+#!/bin/bash
+# TactOS — first-boot / installer launcher.
+#
+# Runs once the graphical session is up. Behaviour:
+#   * kernel cmdline contains tactos.install=1  -> the ISO was booted in
+#     "install" mode, so bring the installer window to the front instead of
+#     leaving the user on a live desktop wondering what to do;
+#   * /etc/tactos-installed exists (installed system) -> do nothing;
+#   * otherwise the live desktop stays as is and keeps its desktop shortcut.
+set -u
+
+MARKER=/etc/tactos-installed
+LOG=/tmp/tactos-firstboot.log
+exec >>"$LOG" 2>&1
+
+echo "=== firstboot $(date) ==="
+
+# already a real installation: nothing to offer
+if [ -e "$MARKER" ]; then
+    echo "installed system, nothing to do"
+    exit 0
+fi
+
+# is this boot an installer boot?
+INSTALL_MODE=0
+if grep -q 'tactos.install=1' /proc/cmdline 2>/dev/null; then
+    INSTALL_MODE=1
+fi
+
+# wait for the backend, it serves /api/install/*
+for _ in $(seq 1 60); do
+    if curl -sf -o /dev/null http://127.0.0.1:8765/api/installed; then break; fi
+    sleep 1
+done
+
+if [ "$INSTALL_MODE" = "1" ]; then
+    echo "installer boot detected, opening the setup window"
+    # the shell exposes a tiny helper over the local API
+    curl -sf -X POST http://127.0.0.1:8765/api/ui/open \
+        -H 'Content-Type: application/json' \
+        -d '{"window":"win-setup"}' >/dev/null || {
+        echo "WARN: could not ask the shell to open the installer"
+    }
+else
+    echo "live desktop mode"
+fi

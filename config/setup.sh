@@ -70,6 +70,9 @@ CORE_PKGS=(
   fonts-dejavu-core fonts-noto-core
   linux-image-amd64 initramfs-tools
   openssh-server
+  partclone gdisk dosfstools e2fsprogs
+  grub-efi-amd64-bin grub-pc-bin os-prober
+  systemd-boot-efi
 )
 EXTRA_PKGS=(
   iw cifs-utils usb-modeswitch
@@ -308,6 +311,9 @@ chmod 644 /opt/tactos/tools/*.py 2>/dev/null || true
 chmod 755 /opt/tactos/tools/*.py
 chown -R touch:touch /home/touch
 chown root:root /opt/tactos -R
+# version marker read by the update centre
+echo "1.0.0" > /etc/tactos-version
+chmod 644 /etc/tactos-version
 
 mkdir -p /home/touch/Desktop /home/touch/Documents /home/touch/Downloads /home/touch/Pictures /home/touch/.tactos
 cat > /home/touch/Desktop/README.txt <<'EOF'

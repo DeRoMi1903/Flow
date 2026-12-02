@@ -13,6 +13,9 @@ import shutil
 import signal
 import socket
 import subprocess
+import tempfile
+import urllib.error
+import urllib.request
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +49,16 @@ PACKAGES = {
 
 APT_LOCK = threading.Lock()
 UPDATE_STATE = {"running": False, "ok": False, "log": ""}
+INSTALL_STATE = {"running": False, "dev": ""}
+# candidate locations: the live/installed system, then the source tree
+# (.../rootfs-overlay/opt/tactos/tools -> .../rootfs-overlay/usr/local/bin)
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_OVERLAY = os.path.abspath(os.path.join(_HERE, "..", "..", ".."))
+INSTALLER_BIN = next((c for c in (
+    "/usr/local/bin/tactos-install",
+    os.path.join(_OVERLAY, "usr", "local", "bin", "tactos-install"),
+) if os.path.exists(c)), "/usr/local/bin/tactos-install")
+UI_OPEN = []
 _last_update_run = 0.0
 
 
@@ -353,28 +366,192 @@ def wine_launch(path):
 
 # ---------------------------------------------------------------- updates
 
-def update_worker():
-    global _last_update_run
-    log = []
-    UPDATE_STATE.update(running=True, ok=False, log="")
+# GitHub releases feed — the same repo the ISO is built from.
+GH_REPO = os.environ.get("TACTOS_GH_REPO", "DeRoMi1903/TactOS")
+GH_API = "https://api.github.com/repos/%s" % GH_REPO
+VERSION_FILE = "/etc/tactos-version"
+SHELL_DIR = "/opt/tactos"
+SHELL_MARKER = os.path.join(SHELL_DIR, ".shell-version")
+
+
+def _read_version():
     try:
+        with open(VERSION_FILE) as f:
+            return f.read().strip() or "1.0.0"
+    except OSError:
+        return "1.0.0"
+
+
+def _running_version():
+    """Installed shell revision, prefers the shell marker over the OS version."""
+    try:
+        with open(SHELL_MARKER) as f:
+            return f.read().strip()
+    except OSError:
+        return _read_version()
+
+
+def _gh_get(url, timeout=25):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "TactOS-updater/1.0",
+        "Accept": "application/vnd.github+json",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def check_updates():
+    """Ask GitHub for the newest release and compare with what is installed.
+
+    Returns a dict the Settings pane renders directly:
+      {ok, current, latest, available, notes, url, assets:[{name,size,url}]}
+    """
+    cur = _running_version()
+    try:
+        rel = _gh_get(GH_API + "/releases/latest")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {"ok": True, "current": cur, "latest": cur,
+                    "available": False, "notes": "Релизов пока нет", "assets": []}
+        return {"ok": False, "current": cur, "error": "GitHub: HTTP %s" % exc.code}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "current": cur, "error": "Нет связи с GitHub: %s" % exc}
+
+    latest = rel.get("tag_name") or ""
+    assets = [{"name": a["name"],
+               "size": a["size"],
+               "url": a["browser_download_url"]} for a in rel.get("assets", [])]
+    return {
+        "ok": True,
+        "current": cur,
+        "latest": latest,
+        "available": latest.lstrip("v") not in ("", cur) and latest != cur,
+        "notes": (rel.get("body") or "")[:1500],
+        "url": rel.get("html_url", ""),
+        "assets": assets,
+    }
+
+
+def _download(url, dest, log):
+    """Stream a release asset to disk, reporting progress into the log."""
+    req = urllib.request.Request(url, headers={"User-Agent": "TactOS-updater/1.0"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            block = r.read(256 * 1024)
+            if not block:
+                break
+            f.write(block)
+            done += len(block)
+            if total:
+                log("Скачивание %s: %d%%" % (os.path.basename(dest),
+                                             done * 100 // total))
+    return dest
+
+
+def apply_shell_update(asset, log):
+    """A new shell ships as a zip/tar of /opt/tactos/shell/web.
+
+    Layout expected inside the archive:
+        shell/web/index.html   (same tree as the repo)
+    We unpack into a staging dir, sanity-check it, then swap atomically and
+    keep the previous copy for rollback.
+    """
+    work = tempfile.mkdtemp(prefix="tactos-upd-")
+    archive = os.path.join(work, asset["name"])
+    log("Загрузка " + asset["name"] + "…")
+    _download(asset["url"], archive, log)
+
+    log("Распаковка…")
+    if asset["name"].endswith(".zip"):
+        subprocess.run(["unzip", "-q", archive, "-d", work], check=True)
+    else:
+        subprocess.run(["tar", "-xf", archive, "-C", work], check=True)
+
+    # find index.html anywhere in the archive
+    found = []
+    for root, _dirs, files in os.walk(work):
+        if "index.html" in files:
+            found.append(root)
+    if not found:
+        raise RuntimeError("в архиве нет index.html")
+    web_src = found[0]
+
+    target = os.path.join(SHELL_DIR, "shell", "web")
+    backup = target + ".old"
+    if os.path.exists(backup):
+        shutil.rmtree(backup, ignore_errors=True)
+    os.rename(target, backup)
+    try:
+        shutil.copytree(web_src, target)
+        with open(SHELL_MARKER, "w") as f:
+            f.write(asset.get("version") or asset["name"])
+    except Exception:
+        shutil.rmtree(target, ignore_errors=True)
+        os.rename(backup, target)
+        raise
+    log("Новый интерфейс установлен — перезапуск оболочки…")
+    return True
+
+
+def update_worker():
+    """Update flow driven by the Settings pane.
+
+    Two independent channels:
+      1) Debian packages via apt (security fixes)
+      2) TactOS shell from GitHub releases
+    """
+    global _last_update_run
+    log_lines = []
+    UPDATE_STATE.update(running=True, ok=False, log="", phase="check")
+    try:
+        def log(msg):
+            log_lines.append(msg)
+            UPDATE_STATE["log"] = "\n".join(log_lines[-40:])
+
+        # ---- 1. GitHub check
+        log("Проверка обновлений на GitHub (%s)…" % GH_REPO)
+        chk = check_updates()
+        UPDATE_STATE["check"] = chk
+        if not chk.get("ok"):
+            log("GitHub недоступен: " + str(chk.get("error")))
+        elif chk.get("available"):
+            log("Доступна новая версия: %s (установлена %s)"
+                % (chk["latest"], chk["current"]))
+            # pick a shell asset: prefer a zip carrying shell/web
+            cand = [a for a in chk.get("assets", [])
+                    if a["name"].endswith((".zip", ".tar.gz"))]
+            if cand:
+                cand.sort(key=lambda a: a["size"])
+                try:
+                    apply_shell_update(cand[0], log)
+                    UPDATE_STATE["shell_updated"] = True
+                except Exception as exc:  # noqa: BLE001
+                    log("Не удалось обновить интерфейс: %s" % exc)
+        else:
+            log("Установлена последняя версия ({})." .format(chk["current"]))
+
+        # ---- 2. Debian packages
         with APT_LOCK:
             env = dict(os.environ)
             env["DEBIAN_FRONTEND"] = "noninteractive"
-            log.append("$ apt-get update")
+            log("\n$ apt-get update")
             rc, out, err = run(["apt-get", "update"], timeout=600, env=env)
-            log.append((out + err).strip()[-4000:])
-            log.append("\n$ apt-get -y upgrade")
+            log((out + err).strip()[-1500:])
+            log("\n$ apt-get -y upgrade")
             rc, out, err = run(["apt-get", "-y", "upgrade",
                                 "-o", "Dpkg::Options::=--force-confnew"],
                                timeout=2400, env=env)
-            log.append((out + err).strip()[-6000:])
+            log((out + err).strip()[-4000:])
             UPDATE_STATE["ok"] = rc == 0
-            UPDATE_STATE["log"] = "\n".join(log)
-            UPDATE_STATE["running"] = False
-            _last_update_run = time.time()
+
+        UPDATE_STATE.update(running=False, phase="done", log="\n".join(log_lines))
+        _last_update_run = time.time()
     except Exception as exc:  # noqa: BLE001
-        UPDATE_STATE.update(running=False, ok=False, log="\n".join(log) + "\nОшибка: " + str(exc))
+        log_lines.append("Ошибка: " + str(exc))
+        UPDATE_STATE.update(running=False, ok=False, phase="done",
+                            log="\n".join(log_lines))
 
 
 # ---------------------------------------------------------------- http
@@ -488,6 +665,32 @@ class Api(BaseHTTPRequestHandler):
                 return self._json({"content": ""})
         if p == "/api/update/status":
             return self._json(UPDATE_STATE)
+        if p == "/api/ui/pending":
+            out = list(UI_OPEN)
+            UI_OPEN.clear()
+            return self._json({"windows": out})
+        if p == "/api/update/check":
+            return self._json(check_updates())
+        if p == "/api/version":
+            return self._json({"version": _read_version(),
+                               "shell": _running_version(),
+                               "repo": GH_REPO})
+        if p == "/api/install/disks":
+            try:
+                out = subprocess.run(["python3", INSTALLER_BIN, "--list"],
+                                     capture_output=True, text=True, timeout=30)
+                return self._json({"disks": json.loads(out.stdout or "[]")})
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"disks": [], "error": str(exc)})
+        if p == "/api/install/status":
+            try:
+                with open("/tmp/tactos-install.log") as f:
+                    return self._json(json.load(f))
+            except Exception:  # noqa: BLE001
+                return self._json({"step": 0, "pct": 0, "text": "", "done": False,
+                                   "ok": False, "error": ""})
+        if p == "/api/installed":
+            return self._json({"installed": os.path.exists("/etc/tactos-installed")})
         if p == "/pick":
             return self._json({"ok": False, "error": "use kdialog variant"})
         self._send(404, "not found", "text/plain")
@@ -569,6 +772,36 @@ class Api(BaseHTTPRequestHandler):
         if p == "/api/wifi/connect":
             ok, err = wifi_connect(body.get("ssid", ""), body.get("password", ""))
             return self._json({"ok": ok, "error": err})
+
+        if p == "/api/ui/open":
+            UI_OPEN.append(str(body.get("window", "")))
+            return self._json({"ok": True})
+
+        if p == "/api/install/start":
+            dev = body.get("disk", "")
+            if not dev.startswith("/dev/"):
+                return self._json({"ok": False, "error": "Некорректный диск"})
+            if INSTALL_STATE["running"]:
+                return self._json({"ok": False, "error": "Установка уже идёт"})
+            try:
+                with open("/tmp/tactos-install.log", "w") as f:
+                    json.dump({"step": 1, "pct": 1, "text": "Запуск…", "done": False,
+                               "ok": False, "error": ""}, f)
+            except OSError:
+                pass
+            INSTALL_STATE.update(running=True, dev=dev)
+
+            def _install():
+                try:
+                    subprocess.Popen(["python3", INSTALLER_BIN, "--disk", dev],
+                                     stdout=open("/tmp/tactos-install.out", "a"),
+                                     stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+                finally:
+                    pass
+
+            threading.Thread(target=_install, daemon=True).start()
+            return self._json({"ok": True})
 
         if p == "/api/update/start":
             if time.time() - _last_update_run < 30 or UPDATE_STATE["running"]:

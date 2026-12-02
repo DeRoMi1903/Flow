@@ -36,7 +36,13 @@ html[data-theme="dark"]{
   --shadow-flyout:0 16px 36px rgba(0,0,0,.5), 0 0 1px rgba(0,0,0,.7);
   --tb-bg:rgba(32,32,32,.80);
 }
-*{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent;
+  -webkit-touch-callout:none; -webkit-user-select:none; user-select:none}
+/* Touch screens: no double-tap zoom, no rubber-band, but inputs stay editable */
+html{touch-action:manipulation; overscroll-behavior:none}
+input,textarea{ -webkit-user-select:text; user-select:text; touch-action:auto }
+/* scrollable panes must keep native touch scrolling */
+.win-body,.flyout,.logbox,.exp-files,#exp-files{ touch-action:pan-y }
 html,body{height:100%; margin:0; overflow:hidden}
 body{
   font-family:var(--font); color:var(--c-text);
@@ -90,16 +96,20 @@ svg{flex:0 0 auto}
 /* ---------------- flyouts (generic Win11 look) ---------------- */
 .flyout{position:fixed; z-index:90; background:var(--c-flyout); color:var(--c-text);
   border:1px solid var(--c-flyout-border); border-radius:var(--radius-fly);
-  box-shadow:var(--shadow-flyout); opacity:0; pointer-events:none; transform:translateY(12px);
-  transition:opacity .16s ease, transform .16s ease; bottom:calc(var(--tb-h) + 8px);
+  box-shadow:var(--shadow-flyout);
+  /* WebKitGTK 2.4x ignores pointer-events on nodes that carry a transform, so a
+     hidden flyout used to swallow every click on the desktop. No transform, and
+     visibility toggling instead - it also keeps the layer out of hit-testing. */
+  opacity:0; visibility:hidden; pointer-events:none;
+  transition:opacity .16s ease, visibility .16s linear; bottom:calc(var(--tb-h) + 8px);
   -webkit-backdrop-filter:blur(40px) saturate(150%); backdrop-filter:blur(40px) saturate(150%);
   max-height:calc(100vh - var(--tb-h) - 20px); overflow:auto}
-.flyout.on{opacity:1; pointer-events:auto; transform:none}
+.flyout.on{opacity:1; visibility:visible; pointer-events:auto}
 .flyout::-webkit-scrollbar{width:10px}
 .flyout::-webkit-scrollbar-thumb{background:var(--c-border-strong); border-radius:5px; border:2px solid transparent; background-clip:content-box}
 
 /* ---------------- START MENU ---------------- */
-#start{width:640px; padding:36px 44px 26px; transform-origin:bottom center; transform:translateY(24px) scale(.98)}
+#start{width:640px; padding:36px 44px 26px}
 #start.on{transform:none}
 .start-search{display:flex; align-items:center; gap:10px; height:40px; padding:0 12px; border-radius:20px;
   background:var(--c-card); border:1px solid var(--c-border-strong); box-shadow:inset 0 1px 2px rgba(0,0,0,.04)}
@@ -113,7 +123,7 @@ svg{flex:0 0 auto}
 .start-btn:hover{background:var(--c-hover)}
 .start-btn svg{width:14px; height:14px}
 .pinned{display:grid; grid-template-columns:repeat(6,1fr); gap:2px}
-.pin{border-radius:8px; padding:14px 4px 12px; display:flex; flex-direction:column; align-items:center; gap:10px}
+.pin{min-height:88px;border-radius:8px; padding:14px 4px 12px; display:flex; flex-direction:column; align-items:center; gap:10px}
 .pin:hover{background:var(--c-hover)}
 .pin:active{background:var(--c-pressed)}
 .pin svg{width:32px; height:32px}
@@ -188,9 +198,9 @@ html[data-theme="dark"] input[type=range]::-webkit-slider-thumb{border-color:#3a
 .win{position:fixed; z-index:70; background:var(--c-win); color:var(--c-text);
   border:1px solid var(--c-border-strong); border-radius:var(--radius-win); overflow:hidden;
   box-shadow:0 22px 48px rgba(0,0,0,.28), 0 0 1px rgba(0,0,0,.35);
-  display:flex; flex-direction:column; opacity:0; transform:scale(.97); pointer-events:none;
+  display:flex; flex-direction:column; opacity:0; visibility:hidden; pointer-events:none;
   transition:opacity .14s ease, transform .14s ease}
-.win.on{opacity:1; transform:none; pointer-events:auto}
+.win.on{opacity:1; visibility:visible; pointer-events:auto}
 .win-titlebar{height:44px; display:flex; align-items:center; padding-left:16px; gap:12px; flex:0 0 auto;
   -webkit-user-select:none; user-select:none}
 .win-titlebar .wt{font-size:12.5px; color:var(--c-text-2); flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -560,6 +570,41 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   </div>
 </div>
 
+<div class="win" id="win-setup">
+  <div class="win-title">
+    <div class="wt-left"><span class="wt-ic" id="setup-ic"></span><span>Установка TactOS</span></div>
+    <div class="win-btns"><button class="close" data-close="win-setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  </div>
+  <div class="win-body" id="setup-body" style="padding:20px 24px">
+    <div id="setup-pick">
+      <h3 style="margin:0 0 6px">Выберите диск для установки</h3>
+      <p style="margin:0 0 14px;color:var(--c-text-2);font-size:13px">
+        Все данные на выбранном диске будут уничтожены. Система установится
+        и будет загружаться с него без ISO.
+      </p>
+      <div id="setup-disks" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div style="margin-top:16px;padding:12px 14px;border-radius:8px;background:rgba(196,43,28,.08);
+                  border:1px solid rgba(196,43,28,.25);font-size:12.5px;color:var(--c-text-2)">
+        <b>Внимание:</b> после установки загрузчик будет перезаписан. Выключите
+        компьютер и уберите установочный носитель, чтобы загрузиться с диска.
+      </div>
+    </div>
+    <div id="setup-progress" style="display:none">
+      <h3 style="margin:0 0 14px" id="setup-status">Установка…</h3>
+      <div style="height:8px;border-radius:4px;background:var(--c-hover);overflow:hidden">
+        <div id="setup-bar" style="height:100%;width:0%;background:var(--accent);
+             transition:width .3s ease;border-radius:4px"></div>
+      </div>
+      <div style="margin-top:8px;font-size:12px;color:var(--c-text-3)" id="setup-pct">0%</div>
+      <div class="logbox" id="setup-log" style="margin-top:14px;height:200px"></div>
+    </div>
+  </div>
+  <div class="win-footer" style="padding:12px 24px;display:flex;gap:10px;justify-content:flex-end">
+    <button class="btn ghost" id="setup-cancel">Отмена</button>
+    <button class="btn" id="setup-go" disabled>Установить</button>
+  </div>
+</div>
+
 <div class="win" id="win-calc">
   <div class="win-titlebar">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8"/><path d="M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></svg>
@@ -606,6 +651,7 @@ const ACC = {
   term:'#202124', termIn:'#4ade80', doc:'#7c9cd8', exe:'#8b7cf6', sett:'#6b7280',
   edge:'#22b8cf', mail:'#3b82f6', img:'#f472b6', note:'#fbbf24'
 };
+function svgDisk(s=28){return `<svg width="${s}" height="${s}" viewBox="0 0 48 48"><defs><linearGradient id="dk1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9fb3c8"/><stop offset="1" stop-color="#5b7186"/></linearGradient></defs><rect x="5" y="12" width="38" height="24" rx="5" fill="url(#dk1)"/><rect x="9" y="17" width="30" height="7" rx="2" fill="#e7eef6" opacity=".85"/><circle cx="38" cy="31" r="2.2" fill="#7ee787"/></svg>`}
 function svgSettings(s=28){return `<svg width="${s}" height="${s}" viewBox="0 0 48 48"><defs><linearGradient id="sg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6ee7ff"/><stop offset="1" stop-color="#0a72c7"/></linearGradient></defs><circle cx="24" cy="24" r="19" fill="url(#sg1)"/><g stroke="#fff" stroke-width="2.6" stroke-linecap="round" fill="none"><circle cx="24" cy="24" r="5.4"/><path d="M24 9v4M24 35v4M9 24h4M35 24h4M13.4 13.4l2.8 2.8M31.8 31.8l2.8 2.8M13.4 34.6l2.8-2.8M31.8 16.2l2.8-2.8"/></g></svg>`}
 function svgTerm(s=28){return `<svg width="${s}" height="${s}" viewBox="0 0 48 48"><rect x="4" y="7" width="40" height="34" rx="6" fill="#1e2126"/><path d="M12 18l6 6-6 6" stroke="#5ee07a" stroke-width="3.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M23 30h12" stroke="#5ee07a" stroke-width="3.4" stroke-linecap="round"/></svg>`}
 function svgCalcIcon(s=28){return `<svg width="${s}" height="${s}" viewBox="0 0 48 48"><rect x="8" y="4" width="32" height="40" rx="6" fill="#3b4656"/><rect x="13" y="9" width="22" height="9" rx="2.5" fill="#a9c7ff"/><g fill="#e8edf5"><circle cx="16" cy="26" r="2.4"/><circle cx="24" cy="26" r="2.4"/><circle cx="32" cy="26" r="2.4"/><circle cx="16" cy="35" r="2.4"/><circle cx="24" cy="35" r="2.4"/><circle cx="32" cy="35" r="2.4"/></g></svg>`}
@@ -661,7 +707,8 @@ const APPS = {
   update: {nm:'Обновления',      ic:svg('update',28), act:()=>{openSettings(); setTab('update'); runUpdate();}},
   mail:   {nm:'Почта',           ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><rect x="2" y="5" width="20" height="14" rx="3" fill="#3b82f6"/><path d="M3.5 7l8.5 6 8.5-6" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`, act:()=>toast('Почта','Почтовый клиент появится после подключения учётной записи')},
   store:  {nm:'Магазин',         ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><rect x="2" y="3" width="20" height="18" rx="4" fill="#e8f4ff"/><path d="M7 8l5 3 5-3M7 8v8h10V8" stroke="#0067c0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`, act:()=>toast('Магазин','Установка программ — приложение «Установка программ» в меню Пуск')},
-  image:  {nm:'Фотографии',      ic:svg('pic',28), act:()=>{openWin('win-files'); expGo('/home/touch/Pictures');}}
+  image:  {nm:'Фотографии',      ic:svg('pic',28), act:()=>{openWin('win-files'); expGo('/home/touch/Pictures');}},
+  setup:  {nm:'Установка TactOS', ic:svgDisk(28), act:()=>openSetup()}
 };
 
 /* ---------- state ---------- */
@@ -709,12 +756,14 @@ const DESK = [
   {nm:'Корзина', ic:`<svg width="44" height="44" viewBox="0 0 48 48"><path d="M12 14h24l-2 28a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3z" fill="#cde3f7" stroke="#9ab8d6" stroke-width="1.6"/><path d="M10 12h28" stroke="#9ab8d6" stroke-width="2" stroke-linecap="round"/><path d="M19 7h10v5H19z" fill="#e2eefb" stroke="#9ab8d6" stroke-width="1.6"/><path d="M20 22v14M24 22v14M28 22v14" stroke="#9ab8d6" stroke-width="1.6" stroke-linecap="round"/></svg>`, act:()=>toast('Корзина','Корзина пуста')},
   {nm:'Документы', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Documents');}},
   {nm:'Загрузки',  ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Downloads');}},
-  {nm:'Изображения', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Pictures');}}
+  {nm:'Изображения', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Pictures');}},
+  {nm:'Установить TactOS', ic:svgDisk(44), act:()=>openSetup(), liveOnly:true, setupEntry:true}
 ];
 function renderDesktopDesktop(){
   const d = $('#desktop'); d.innerHTML='';
   DESK.forEach(x=>{
     const b = el('button','dicon');
+    if (x.liveOnly) b.dataset.liveOnly = '1';
     b.innerHTML = `<div class="di">${x.ic}</div><div class="dn">${x.nm}</div>`;
     b.addEventListener('click', x.act);
     d.appendChild(b);
@@ -772,6 +821,7 @@ function renderStart(){
   PINNED.forEach(k=>{
     const a = APPS[k];
     const b = el('button','pin');
+    b.dataset.app = k;
     b.innerHTML = a.ic + `<span>${a.nm}</span>`;
     b.addEventListener('click', ()=>{ closeFlies(); a.act(); });
     p.appendChild(b);
@@ -795,11 +845,26 @@ $('#tray-qs').addEventListener('click', e=>{
   syncQs();
 });
 $('#tray-notif').addEventListener('click', ()=>{ toggleFly('notif'); renderCalendar(); });
+/* Search matches the visible Russian name *and* the latin id/keywords, so both
+   "кальк" and "calc" find the calculator (xdotool/IME users type latin). */
+const SEARCH_ALIASES = {
+  files:'проводник файлы explorer files', edge:'интернет браузер internet edge',
+  install:'установка программ exe wine install', settings:'параметры настройки settings',
+  term:'терминал консоль terminal shell', calc:'калькулятор calc calculator',
+  notes:'блокнот заметки notes notepad', update:'обновления update upgrade',
+  mail:'почта mail email', store:'магазин store shop', image:'фотографии image photo'
+};
 $('#start-q').addEventListener('input', e=>{
   const q = e.target.value.trim().toLowerCase();
   document.querySelectorAll('#pinned .pin').forEach(p=>{
-    p.style.display = p.textContent.toLowerCase().includes(q) ? '' : 'none';
+    const key = p.dataset.app || '';
+    const hay = (p.textContent + ' ' + (SEARCH_ALIASES[key] || '') + ' ' + key).toLowerCase();
+    p.style.display = (!q || hay.includes(q)) ? '' : 'none';
   });
+  // searching hides the "no matches" noise: collapse the pinned header if empty
+  const any = [...document.querySelectorAll('#pinned .pin')].some(p=>p.style.display !== 'none');
+  const head = document.querySelector('#pinned')?.previousElementSibling;
+  if (head) head.style.display = any ? '' : 'none';
 });
 
 /* ---------- quick settings ---------- */
@@ -865,6 +930,7 @@ function openWin(id){
   if (id==='win-files' && !w.dataset.size){ sizeWin(w, 940, 620); }
   if (id==='win-settings' && !w.dataset.size){ sizeWin(w, 900, 640); }
   if (id==='win-install' && !w.dataset.size){ sizeWin(w, 900, 600); }
+  if (id==='win-setup' && !w.dataset.size){ sizeWin(w, 720, 560); }
   if (id==='win-calc') placeSmall(w, 330, 500);
   if (id==='notes-win') sizeWin(w, 640, 480);
   if (id==='viewer') sizeWin(w, 820, 560);
@@ -965,11 +1031,19 @@ function renderSettings(){
   else if (setTabName==='update'){
     b.innerHTML = `
       <div class="set-section"><h3>Центр обновления</h3>
-        ${row('update','Обновления системы','Пакеты Debian и TactOS',
-          `<button class="btn" id="upd-check">Проверить обновления</button>`)}
+        ${row('update','Проверка обновлений','GitHub: DeRoMi1903/TactOS',
+          `<button class="btn" id="upd-check">Проверить</button>`)}
+        <div id="upd-info" style="margin:10px 0 0; padding:14px 16px; border-radius:8px;
+             background:var(--c-card); border:1px solid var(--c-border)">
+          <div style="font-size:13px;color:var(--c-text-2)" id="upd-state">Нажмите «Проверить», чтобы узнать версию</div>
+        </div>
+        ${row('update','Установка обновлений','Скачать и установить доступную версию',
+          `<button class="btn" id="upd-install" disabled>Установить</button>`)}
         <div class="logbox" id="upd-log" style="margin-top:12px; display:none"></div>
       </div>`;
-    $('#upd-check').addEventListener('click', runUpdate);
+    $('#upd-check').addEventListener('click', checkUpdates);
+    $('#upd-install').addEventListener('click', runUpdate);
+    checkUpdates();
   }
   else if (setTabName==='account'){
     b.innerHTML = `
@@ -1039,18 +1113,114 @@ async function connectWifiPrompt(ssid, secure){
   toast('Wi-Fi', r.ok?`Готово: ${ssid}`:(r.error||'не удалось'), !r.ok);
 }
 
+/* ---------- installer ---------- */
+let setupDisk = null;
+
+async function openSetup(){
+  openWin('win-setup');
+  $('#setup-pick').style.display = '';
+  $('#setup-progress').style.display = 'none';
+  $('#setup-go').disabled = true;
+  setupDisk = null;
+  const box = $('#setup-disks');
+  box.innerHTML = '<div style="color:var(--c-text-3);font-size:13px">Поиск дисков…</div>';
+  const d = await api('/api/install/disks');
+  const disks = (d && d.disks) || [];
+  if (!disks.length){
+    box.innerHTML = `<div style="padding:14px;border-radius:8px;background:var(--c-card);
+      border:1px solid var(--c-border);font-size:13px;color:var(--c-text-2)">
+      Диски не найдены. Если вы запускаете с ISO — добавьте в виртуальную машину
+      жёсткий диск и перезапустите установку.</div>`;
+    return;
+  }
+  box.innerHTML = disks.map((k,i)=>`
+    <button class="disk-row" data-i="${i}" style="display:flex;justify-content:space-between;
+      align-items:center;gap:12px;padding:14px 16px;border-radius:8px;text-align:left;
+      background:var(--c-card);border:1px solid var(--c-border)">
+      <span><b style="font-size:14px">${k.dev}</b>
+        <span style="color:var(--c-text-3);font-size:12px;margin-left:8px">${k.model}</span></span>
+      <span style="font-size:13px;color:var(--c-text-2)">${k.size_gb} ГБ</span>
+    </button>`).join('');
+  box.querySelectorAll('.disk-row').forEach(btn=>btn.addEventListener('click', ()=>{
+    box.querySelectorAll('.disk-row').forEach(b=>b.style.borderColor='var(--c-border)');
+    btn.style.borderColor = 'var(--accent)';
+    setupDisk = disks[+btn.dataset.i];
+    $('#setup-go').disabled = false;
+  }));
+}
+
+$('#setup-go').addEventListener('click', async ()=>{
+  if (!setupDisk) return;
+  $('#setup-pick').style.display='none';
+  $('#setup-progress').style.display='';
+  $('#setup-go').disabled = true;
+  $('#setup-cancel').textContent = 'Свернуть';
+  const r = await api('/api/install/start', {disk: setupDisk.dev});
+  if (!r.ok){ toast('Установка', r.error||'не удалось запустить', true); return; }
+  const poll = setInterval(async ()=>{
+    const s = await api('/api/install/status');
+    $('#setup-bar').style.width = (s.pct||0)+'%';
+    $('#setup-pct').textContent = (s.pct||0)+'%';
+    $('#setup-status').textContent = s.text || 'Установка…';
+    const log = $('#setup-log');
+    log.textContent += (s.text? '\n'+s.text : '');
+    log.scrollTop = log.scrollHeight;
+    if (s.done){
+      clearInterval(poll);
+      if (s.ok){
+        $('#setup-status').textContent = 'Установка завершена';
+        toast('Установка', 'Готово — извлеките ISO и перезагрузитесь');
+        document.querySelector('#setup-cancel').textContent = 'Закрыть';
+      } else {
+        $('#setup-status').textContent = 'Ошибка: ' + (s.error||'');
+        toast('Установка', s.error||'ошибка', true);
+      }
+    }
+  }, 1200);
+});
+$('#setup-cancel').addEventListener('click', ()=>$('#win-setup').classList.remove('on'));
+
 /* ---------- updates ---------- */
 let updTimer=null;
+let updInfo=null;
+
+async function checkUpdates(){
+  const st = $('#upd-state'), btn = $('#upd-install');
+  if (!st) return;
+  st.textContent = 'Проверка GitHub…';
+  const d = await api('/api/update/check');
+  updInfo = d;
+  if (!d || !d.ok){
+    st.innerHTML = `<b style="color:#c42b1c">Не удалось проверить</b><br>
+      <span style="font-size:12px">${(d&&d.error)||'нет связи с GitHub'}</span>`;
+    return;
+  }
+  st.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+      <div><b>Установлено:</b> ${d.current}</div>
+      <div style="font-size:12px;color:var(--c-text-3)">последняя: ${d.latest||'—'}</div>
+    </div>
+    ${d.available
+      ? `<div style="margin-top:8px;color:var(--c-accent,#0067c0)"><b>Доступно обновление</b></div>`
+      : `<div style="margin-top:8px;color:#0f7b0f"><b>Обновлений нет — система актуальна</b></div>`}`;
+  if (btn) btn.disabled = !d.available;
+}
+
 async function runUpdate(){
   const log = $('#upd-log'); if (!log) return;
-  log.style.display='block'; log.textContent='Запуск проверки обновлений…\n';
+  const btn = $('#upd-install'); if (btn) btn.disabled = true;
+  log.style.display='block'; log.textContent='Запуск установки…\n';
   await api('/api/update/start');
   clearInterval(updTimer);
   updTimer = setInterval(async ()=>{
     const s = await api('/api/update/status');
     log.textContent = s.log || '';
     log.scrollTop = log.scrollHeight;
-    if (!s.running){ clearInterval(updTimer); toast('Обновления', s.ok?'Установлены':'Завершились с ошибкой', !s.ok); }
+    if (!s.running){
+      clearInterval(updTimer);
+      toast('Обновления', s.ok?'Установлены':'Завершились с ошибкой', !s.ok);
+      checkUpdates();
+    }
   }, 1500);
 }
 
@@ -1230,6 +1400,35 @@ function wake(){ document.body.classList.remove('idle'); clearTimeout(idleT);
 ['pointermove','pointerdown','keydown','wheel'].forEach(ev=>document.addEventListener(ev,wake,{passive:true}));
 
 /* ---------- boot ---------- */
+
+/* ---------- first boot / install offer ---------- */
+(async function firstBoot(){
+  const r = await api('/api/installed');
+  const installed = !!(r && r.installed);
+
+  // the session/launcher can ask the shell to bring a window up
+  // (installer boot: tactos.install=1 -> tactos-firstboot -> /api/ui/open)
+  setInterval(async ()=>{
+    const q = await api('/api/ui/pending');
+    (q && q.windows || []).forEach(w=>{
+      if (w === 'win-setup') openSetup();
+      else { const el2 = document.getElementById(w); if (el2) el2.classList.add('on'); }
+    });
+  }, 1500);
+  document.querySelectorAll('[data-live-only]').forEach(el=>{
+    el.style.display = installed ? 'none' : '';
+  });
+  // mark the desktop entries: renderDesktop tags them after render
+  window.__tactosInstalled = installed;
+  if (!installed){
+    // give the user a clear way in instead of a silent live session
+    setTimeout(()=>{
+      toast('TactOS запущена с носителя',
+            'Откройте «Установить TactOS», чтобы поставить систему на диск', false, 9000);
+    }, 2500);
+  }
+})();
+
 applyTheme(state.theme);
 renderDesktopDesktop();
 renderTaskbar();

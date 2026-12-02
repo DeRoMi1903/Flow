@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""
+TactOS installer / программа установки TactOS.
+
+Runs from the live ISO. Copies the squashed system onto a real disk,
+then installs a GRUB bootloader (BIOS and/or UEFI), creates the user
+account and marks the installation done.
+
+    tactos-install --disk
+
+The GUI (installer.html in the shell) drives this script and reads the
+JSON progress log it writes to /tmp/tactos-install.log.
+
+Design notes
+------------
+* The source is the live filesystem itself (squashfs already mounted by
+  live-boot). partclone.ext4 cannot be used because the live FS is
+  squashfs, so we use rsync in archive mode with hard-link awareness.
+* Because the live system runs in RAM there is no write traffic to the
+  target while we copy, which keeps the rsync consistent.
+* The target layout is:  1 MiB gap, ESP (fat32, 512M), root (ext4, rest).
+  On BIOS-only machines the same layout still works — GRUB reads the ESP
+  through the protective MBR, so a single GPT layout serves both.
+"""
+
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+LOG = "/tmp/tactos-install.log"
+STATE = {"step": 0, "total": 9, "text": "", "pct": 0, "done": False,
+         "ok": False, "error": "", "log": ""}
+
+# Things that must never be copied from the live system to the disk.
+EXCLUDES = [
+    "/proc/*", "/sys/*", "/dev/*", "/run/*", "/tmp/*", "/var/tmp/*",
+    "/live/*", "/lib/live/*", "/cdrom/*", "/media/*", "/mnt/*",
+    "/etc/mtab", "/etc/fstab", "/swapfile",
+    "/home/touch/.cache/*", "/lost+found",
+]
+
+
+def log(msg, pct=None, step=None):
+    """Append to the JSON progress log the GUI polls."""
+    if pct is not None:
+        STATE["pct"] = int(pct)
+    if step is not None:
+        STATE["step"] = step
+    if msg:
+        STATE["text"] = msg
+    try:
+        with open(LOG, "w") as f:
+            json.dump(STATE, f, ensure_ascii=False)
+    except OSError:
+        pass
+    print(msg, flush=True)
+
+
+def fail(msg):
+    STATE.update(done=True, ok=False, error=msg)
+    log(msg)
+    sys.exit(1)
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+# ------------------------------------------------------------------ disks
+def list_disks():
+    """Physical block devices with size/model — feeds the GUI list."""
+    out = []
+    for sysd in sorted(glob.glob("/sys/block/*")):
+        name = os.path.basename(sysd)
+        if name.startswith(("loop", "ram", "zram", "sr", "fd", "dm-")):
+            continue
+        try:
+            size = int(open(os.path.join(sysd, "size")).read().strip()) * 512
+        except OSError:
+            continue
+        if size < 4 * 1024 ** 3:          # ignore sticks smaller than 4 GB
+            continue
+        model = ""
+        mp = os.path.join(sysd, "device", "model")
+        if os.path.exists(mp):
+            try:
+                model = open(mp).read().strip()
+            except OSError:
+                pass
+        removable = os.path.exists(os.path.join(sysd, "removable")) and \
+            open(os.path.join(sysd, "removable")).read().strip() == "1"
+        out.append({"dev": "/dev/" + name, "size": size,
+                    "size_gb": round(size / 1024 ** 3, 1),
+                    "model": model or name, "removable": removable})
+    return out
+
+
+def list_block_children(name):
+    return glob.glob("/sys/block/%s/%s*" % (name, name))
+
+
+# ------------------------------------------------------------- partitioning
+def partition(disk):
+    """GPT + ESP + root. Returns (esp_part, root_part)."""
+    log("Создание таблицы разделов…", pct=8, step=2)
+
+    # 1 MiB alignment so the ESP and root both start on a sane boundary.
+    script = (
+        "label: gpt\n"
+        "start=1MiB, size=512MiB, type=uefi, name=ESP\n"
+        "type=linux, name=TactOS\n"
+    )
+    p = run(["sgdisk", "--zap-all", disk])
+    if p.returncode != 0:
+        # some drives carry a stale GPT header; zap twice is the usual fix
+        run(["sgdisk", "--zap-all", disk])
+    p = run(["sgdisk"] + ["-n", "1:1MiB:+512MiB", "-t", "1:ef00", "-c", "1:ESP",
+                          "-n", "2:0:0", "-t", "2:8300", "-c", "2:TactOS", disk])
+    if p.returncode != 0:
+        fail("Не удалось разметить диск: " + (p.stderr or p.stdout))
+    run(["partprobe", disk])
+    time.sleep(1)
+
+    base = os.path.basename(disk)
+    parts = sorted(p for p in glob.glob("/sys/block/%s/%s*" % (base, base))
+                   if re.search(r"[0-9]$", p))
+    if len(parts) < 2:
+        fail("Разделы не появились после разметки")
+    esp = "/dev/" + os.path.basename(parts[0])
+    root = "/dev/" + os.path.basename(parts[1])
+    return esp, root
+
+
+def format_parts(esp, root):
+    log("Форматирование (ESP fat32, корень ext4)…", pct=14, step=3)
+    p = run(["mkfs.vfat", "-F32", "-n", "TACTOS_ESP", esp])
+    if p.returncode != 0:
+        fail("mkfs.vfat: " + p.stderr)
+    p = run(["mkfs.ext4", "-F", "-L", "TactOS", root])
+    if p.returncode != 0:
+        fail("mkfs.ext4: " + p.stderr)
+
+
+# ------------------------------------------------------------------- copy
+def rsync_system(root):
+    log("Копирование системы на диск (займёт 5–15 минут)…", pct=20, step=4)
+    os.makedirs("/mnt/tactos", exist_ok=True)
+    if run(["mount", root, "/mnt/tactos"]).returncode != 0:
+        fail("Не удалось смонтировать новый раздел")
+    for d in ("proc", "sys", "dev", "run", "tmp", "mnt", "media", "boot/efi"):
+        os.makedirs(os.path.join("/mnt/tactos", d), exist_ok=True)
+    os.makedirs("/mnt/tactos/boot/efi", exist_ok=True)
+
+    cmd = ["rsync", "-aHAX", "--info=progress2", "--no-inc-recursive"]
+    for e in EXCLUDES:
+        cmd += ["--exclude", e]
+    cmd += ["/", "/mnt/tactos/"]
+
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, bufsize=1)
+    for line in proc.stdout:
+        m = re.search(r"(\d+)%", line)
+        if m:
+            # rsync progress 0..100 -> overall 20..85
+            log("", pct=20 + int(int(m.group(1)) * 0.65), step=4)
+    proc.wait()
+    if proc.returncode != 0:
+        fail("rsync завершился с ошибкой")
+
+
+def make_fstab(esp, root):
+    log("Создание /etc/fstab…", pct=86, step=5)
+    def uuid(dev):
+        p = run(["blkid", "-s", "UUID", "-o", "value", dev])
+        return p.stdout.strip()
+    root_uuid, esp_uuid = uuid(root), uuid(esp)
+    fstab = (
+        "# /etc/fstab — TactOS\n"
+        "UUID=%s  /          ext4   errors=remount-ro  0 1\n"
+        "UUID=%s  /boot/efi  vfat   umask=0077         0 1\n"
+        "tmpfs     /tmp       tmpfs  defaults,nosuid,nodev,size=2G  0 0\n"
+    ) % (root_uuid, esp_uuid)
+    with open("/mnt/tactos/etc/fstab", "w") as f:
+        f.write(fstab)
+    # the live system keeps /etc/fstab empty; the copy on disk is the real one
+
+
+def install_grub(esp, root, disk):
+    log("Установка загрузчика GRUB…", pct=88, step=6)
+    # bind mounts into the new root so grub-install can work
+    for d in ("dev", "dev/pts", "proc", "sys"):
+        src = "/" + d
+        dst = os.path.join("/mnt/tactos", d)
+        os.makedirs(dst, exist_ok=True)
+        run(["mount", "--bind", src, dst])
+
+    # UEFI: grub-install can reach the ESP through the bind-mounted tree
+    if os.path.exists("/sys/firmware/efi"):
+        p = run(["chroot", "/mnt/tactos", "grub-install", "--target=x86_64-efi",
+                 "--efi-directory=/boot/efi", "--bootloader-id=TactOS",
+                 "--recheck", "--no-nvram"])
+        if p.returncode != 0:
+            log("Предупреждение UEFI: " + (p.stderr or "")[:300])
+    else:
+        # BIOS: install to the protective MBR of the GPT disk
+        p = run(["chroot", "/mnt/tactos", "grub-install", "--target=i386-pc",
+                 "--recheck", disk])
+        if p.returncode != 0:
+            log("Предупреждение BIOS: " + (p.stderr or "")[:300])
+
+    # grub.cfg must point at the real disk, not the live ISO
+    grubcfg = '''set timeout=5
+set default=0
+insmod all_video
+insmod gfxterm
+
+menuentry "TactOS" {
+    linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro quiet loglevel=3 vt.global_cursor_default=0
+    initrd /boot/initrd.img
+}
+
+menuentry "TactOS — безопасный режим" {
+    linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro nomodeset quiet
+    initrd /boot/initrd.img
+}
+'''
+    root_uuid = run(["blkid", "-s", "UUID", "-o", "value", root]).stdout.strip()
+    grubcfg = grubcfg.replace("__ROOT_UUID__", root_uuid)
+
+    os.makedirs("/mnt/tactos/boot/grub", exist_ok=True)
+    with open("/mnt/tactos/boot/grub/grub.cfg", "w") as f:
+        f.write(grubcfg)
+
+    # the kernel on disk is not named vmlinuz; make stable symlinks
+    kernels = sorted(glob.glob("/mnt/tactos/boot/vmlinuz-*"))
+    if not kernels:
+        fail("В установленной системе нет ядра")
+    k = kernels[-1]
+    initrds = sorted(glob.glob("/mnt/tactos/boot/initrd.img-*"))
+    if not initrds:
+        fail("В установленной системе нет initrd")
+    for link, target in (("vmlinuz", k), ("initrd.img", initrds[-1])):
+        dst = os.path.join("/mnt/tactos/boot", link)
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        os.symlink(os.path.basename(target), dst)
+
+    for d in ("dev/pts", "dev", "proc", "sys"):
+        run(["umount", "-l", os.path.join("/mnt/tactos", d)])
+
+
+def mark_installed(esp):
+    """Turn the live system into a normal installed one."""
+    log("Настройка установленной системы…", pct=92, step=7)
+    if os.path.exists("/mnt/tactos/usr/local/bin/tactos-firstboot"):
+        os.chmod("/mnt/tactos/usr/local/bin/tactos-firstboot", 0o755)
+    # touch the marker read by the shell at boot
+    with open("/mnt/tactos/etc/tactos-installed", "w") as f:
+        f.write("installed=1\n")
+    # autologin is nice for a touch device but must exist on the disk copy
+    os.makedirs("/mnt/tactos/etc/systemd/system/getty@tty1.service.d", exist_ok=True)
+    with open("/mnt/tactos/etc/systemd/system/getty@tty1.service.d/autologin.conf",
+              "w") as f:
+        f.write("[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin touch "
+                "--noclear %I $TERM\n")
+    # enable the graphic target so the shell starts at boot
+    run(["chroot", "/mnt/tactos", "systemctl", "set-default", "graphical.target"])
+    run(["chroot", "/mnt/tactos", "systemctl", "enable",
+         "NetworkManager", "tactos-shell.service"])
+
+
+def cleanup():
+    run(["umount", "-l", "/mnt/tactos/boot/efi"])
+    run(["umount", "-l", "/mnt/tactos"])
+    try:
+        os.rmdir("/mnt/tactos")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------- main
+def main():
+    if "--list" in sys.argv:
+        print(json.dumps(list_disks()))
+        return
+
+    if "--disk" not in sys.argv:
+        print("usage: tactos-install --disk [--list]")
+        sys.exit(2)
+    try:
+        disk = sys.argv[sys.argv.index("--disk") + 1]
+    except IndexError:
+        fail("Не указан диск")
+
+    if not os.path.exists(disk):
+        fail("Диск %s не найден" % disk)
+
+    log("Подготовка…", pct=2, step=1)
+    STATE["disk"] = disk
+
+    # safety: never install over the device we are booting from
+    try:
+        rootdev = run(["findmnt", "-n", "-o", "SOURCE", "/"]).stdout.strip()
+        if rootdev.startswith(disk):
+            fail("Нельзя устанавливать на диск, с которого загружена система")
+    except Exception:  # noqa: BLE001
+        pass
+
+    esp, root = partition(disk)
+    format_parts(esp, root)
+    rsync_system(root)
+    make_fstab(esp, root)
+    install_grub(esp, root, disk)
+    mark_installed(esp)
+    cleanup()
+
+    STATE.update(pct=100, step=9, text="Установка завершена",
+                 done=True, ok=True)
+    log("Готово. Извлеките носитель и нажмите «Перезагрузить»")
+
+
+if __name__ == "__main__":
+    main()

@@ -27,6 +27,9 @@ xsetroot -cursor_name left_ptr 2>/dev/null || true
 # window manager for Wine / app windows
 command -v openbox >/dev/null && openbox --config-file /etc/xdg/openbox/rc.xml >/dev/null 2>&1 &
 
+# offer the installer on an ISO boot (no-op on an installed system)
+( sleep 6; /usr/local/bin/tactos-firstboot ) &
+
 rm -f /tmp/tactos-session-end
 # engine loop: restart UI if it ever crashes; exit to console on logout
 FIRST_FAIL=0
