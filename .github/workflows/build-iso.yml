@@ -1,0 +1,77 @@
+name: Build TactOS ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tactos-iso-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            debootstrap squashfs-tools xorriso isolinux syslinux-common \
+            syslinux-utils mtools dosfstools grub-pc-bin grub-efi-amd64-bin \
+            rsync file
+
+      - name: Free disk space (runner has ~14 GB, need ~8 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/share/swift /usr/local/share/boost 2>/dev/null || true
+          df -h /
+
+      - name: Build ISO (debootstrap + chroot + squashfs + xorriso)
+        run: |
+          sudo env OUT_DIR="$PWD/out" WORK_DIR=/tmp/tactos-work \
+            bash tools/build.sh
+
+      - name: Show result
+        run: |
+          ls -lh out/
+          sha256sum out/TactOS-1.0-amd64.iso | tee out/SHA256SUMS.txt
+          echo "### Готово" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ls -lh out/ >> "$GITHUB_STEP_SUMMARY"
+          cat out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TactOS-1.0-amd64-iso
+          path: out/TactOS-1.0-amd64.iso
+          compression-level: 0
+          retention-days: 30
+
+      - name: Publish ISO as Release (direct link, no login needed)
+        if: always() && hashFiles('out/TactOS-1.0-amd64.iso') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" \
+            --title "TactOS 1.0 — сборка #${{ github.run_number }}" \
+            --notes "Автоматически собранный загрузочный образ TactOS 1.0 (debian 13, live).
+
+          **Как записать на флешку:** balenaEtcher, Rufus (режим DD) или Ventoy.
+          **Учётные записи:** touch / touch, root / root — смените после первого входа." \
+            out/TactOS-1.0-amd64.iso out/SHA256SUMS.txt
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Прямая ссылка: ${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

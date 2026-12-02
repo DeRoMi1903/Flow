@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""TactOS system service.
+
+Serves the built-in shell UI and provides a small JSON API for the
+touch interface. Runs as root on 127.0.0.1:8765 and is reachable only
+through the engine port (8766), which is what the UI talks to.
+"""
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs, unquote
+
+VERSION = "1.0.0"
+CODENAME = "Takt"
+WEB_DIR = "/opt/tactos/shell/web"
+NOTES_FILE = "/home/touch/.tactos/notes.txt"
+DOWNLOAD_DIR = "/home/touch/Downloads"
+HOME_DIRS = ["/home/touch/Desktop", "/home/touch/Documents", "/home/touch/Downloads", "/home/touch/Pictures"]
+
+PACKAGES = {
+    "files": [["pcmanfm", "gtk3"]],
+    "files-system": [["pcmanfm", "gtk3"]],
+    "browser": [["firefox-esr"]],
+    "exe": [],
+    "keyboard": [["onboard"]],
+    "settings": [],
+    "terminal": [["xterm"]],
+    "updates": [],
+    "capture": [["scrot", "imagemagick"]],
+    "info": [["fastfetch"]],
+
+    "network": [["network-manager"], ["wpasupplicant"]],
+    "audio": [["pipewire", "pipewire-pulse", "pulseaudio-utils", "wireplumber"]],
+    "display": [["xorg", "xserver-xorg-video-intel", "xserver-xorg-video-amdgpu"], ["xserver-xorg-video-nouveau"]],
+    "wine": [["wine", "wine64", "wine32"], ["wine", "wine64"], ["wine", "wine32:i386"]],
+    "fonts": [["fonts-dejavu-core", "fonts-noto-core"]],
+}
+
+APT_LOCK = threading.Lock()
+UPDATE_STATE = {"running": False, "ok": False, "log": ""}
+_last_update_run = 0.0
+
+
+def run(cmd, timeout=120, env=None):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        return p.returncode, p.stdout, p.stderr
+    except Exception as exc:  # noqa: BLE001
+        return 1, "", str(exc)
+
+
+def pkg_installed(name):
+    rc, _, _ = run(["dpkg", "-s", name], timeout=20)
+    return rc == 0
+
+
+def apt_install(pkgs, log_lines=None, timeout=1500):
+    """Install packages, trying alternative package name lists."""
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    rc, out, err = run(["apt-get", "update"], timeout=300, env=env)
+    if log_lines is not None:
+        log_lines.append("apt-get update: rc={}".format(rc))
+    for group in pkgs:
+        if pkg_installed(group[0]):
+            return True
+        rc, out, err = run(
+            ["apt-get", "install", "-y", "-q", "--no-install-recommends"]
+            + group + ["-o", "Dpkg::Options::=--force-confnew"],
+            timeout=timeout, env=env)
+        if log_lines is not None:
+            log_lines.append("apt-get install {}: rc={}".format(" ".join(group), rc))
+        if rc == 0:
+            return True
+    return False
+
+
+def launch(cmd, ui=True):
+    env = dict(os.environ)
+    env.setdefault("DISPLAY", ":0")
+    env["XAUTHORITY"] = "/home/touch/.Xauthority"
+    env["HOME"] = "/home/touch"
+    as_touch = ["runuser", "-u", "touch", "--"] if os.geteuid() == 0 else []
+    full = as_touch + cmd
+    try:
+        subprocess.Popen(full, env=env, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return True, ""
+    except FileNotFoundError:
+        return False, "not found"
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+
+
+def launch_with_packages(ui_key):
+    """Try to launch app; if missing, apt-install its packages then retry."""
+    def worker():
+        ok, _ = try_launch(ui_key)
+        if ok:
+            return
+        with APT_LOCK:
+            apt_install(PACKAGES.get(ui_key, []))
+        try_launch(ui_key)
+    threading.Thread(target=worker, daemon=True).start()
+
+
+APP_CMDS = {
+    "files": [["pcmanfm", "--no-desktop"]],
+    "files-system": [["pcmanfm", "--no-desktop"]],
+    "browser": [["firefox-esr", "--new-window"],
+                ["firefox", "--kiosk"], ["chromium", "--start-fullscreen"]],
+    "terminal": [["xterm", "-maximized", "-fa", "Monospace", "-fs", "13",
+                  "-bg", "#0b1220", "-fg", "#d7e1ff", "-e", "bash", "-l"]],
+    "calc": [["galculator"], ["mate-calc"], ["gnome-calculator"]],
+    "keyboard": [["onboard"]],
+}
+
+
+def try_launch(ui_key):
+    if ui_key == "exe":
+        ok, err = launch(["runuser", "-u", "touch", "--",
+                          "/usr/local/bin/tactos-exe-picker"])
+        return ok, err
+    for cmd in APP_CMDS.get(ui_key, []):
+        if shutil.which(cmd[0]) or os.path.exists("/usr/bin/" + cmd[0]):
+            ok, err = launch(cmd)
+            if ok:
+                return ok, err
+        else:
+            # try anyway, apt worker will install
+            ok, err = launch(cmd)
+            if ok:
+                return ok, err
+    return False, "not found"
+
+
+# ---------------------------------------------------------------- network
+
+def wifi_list():
+    rc, out, _ = run(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list",
+                      "--rescan", "yes"], timeout=40)
+    nets = []
+    seen = set()
+    if rc == 0:
+        for line in out.splitlines():
+            parts = line.split(":")
+            if len(parts) < 3:
+                continue
+            active, ssid, signal_ = parts[0], ":".join(parts[1:-2]) if len(parts) > 3 else parts[1], parts[-2]
+            secure = "SEC" if (len(parts) > 3 and parts[-1]) else ""
+            ssid = ssid.strip()
+            if not ssid or ssid in seen:
+                continue
+            seen.add(ssid)
+            try:
+                sig = int(parts[-2] or 0)
+            except ValueError:
+                sig = 0
+            nets.append({"ssid": ssid, "signal": sig,
+                         "secure": bool(parts[-1].strip()) if len(parts) > 3 else False,
+                         "connected": active == "yes"})
+    return nets
+
+
+def wifi_connect(ssid, password):
+    if password:
+        rc, out, err = run(["nmcli", "dev", "wifi", "connect", ssid,
+                            "password", password], timeout=90)
+    else:
+        rc, out, err = run(["nmcli", "dev", "wifi", "connect", ssid], timeout=90)
+    if rc == 0:
+        return True, ""
+    msg = (err or out or "").strip().splitlines()
+    return False, (msg[-1] if msg else "не удалось подключиться")
+
+
+def net_name():
+    rc, out, _ = run(["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"],
+                     timeout=15)
+    if rc == 0:
+        for line in out.splitlines():
+            if "ethernet" in line or "wifi" in line or "wireless" in line:
+                return line.split(":")[0]
+    return None
+
+
+def user_env():
+    """Environment for talking to the touch user's PipeWire/Pulse session."""
+    env = dict(os.environ)
+    try:
+        uid = pwd.getpwnam("touch").pw_uid
+        env["XDG_RUNTIME_DIR"] = "/run/user/{}".format(uid)
+        env["PULSE_SERVER"] = "unix:/run/user/{}/pulse/native".format(uid)
+    except KeyError:
+        pass
+    return env
+
+
+def volume_get():
+    env = user_env()
+    rc, out, _ = run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=10)
+    if rc == 0:
+        m = re.search(r"([\d.]+)", out)
+        if m:
+            return int(float(m.group(1)) * 100)
+    rc, out, _ = run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], timeout=10, env=env)
+    if rc == 0:
+        m = re.search(r"(\d+)%", out)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def volume_set(v):
+    env = user_env()
+    v = min(max(v, 0), 100)
+    run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "{:.2f}".format(v / 100.0)],
+        timeout=10, env=env)
+    run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "{}%".format(v)],
+        timeout=10, env=env)
+
+
+def brightness_get():
+    try:
+        with open("/sys/class/backlight/intel_backlight/brightness") as f:
+            cur = int(f.read())
+        with open("/sys/class/backlight/intel_backlight/max_brightness") as f:
+            mx = int(f.read())
+        return int(cur * 100 / mx)
+    except Exception:  # noqa: BLE001
+        return 80
+
+
+def brightness_set(v):
+    try:
+        with open("/sys/class/backlight/intel_backlight/max_brightness") as f:
+            mx = int(f.read())
+        with open("/sys/class/backlight/intel_backlight/brightness", "w") as f:
+            f.write(str(int(mx * v / 100)))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def battery():
+    try:
+        for name in os.listdir("/sys/class/power_supply"):
+            if name.startswith("BAT"):
+                base = "/sys/class/power_supply/" + name
+                with open(base + "/capacity") as f:
+                    cap = int(f.read())
+                charging = False
+                try:
+                    with open(base + "/status") as f:
+                        charging = "harg" in f.read()
+                except OSError:
+                    pass
+                return cap, charging
+    except Exception:  # noqa: BLE001
+        pass
+    return None, False
+
+
+# ---------------------------------------------------------------- files
+
+def human(n):
+    for unit in ["Б", "КБ", "МБ", "ГБ"]:
+        if n < 1024:
+            return "{:.0f} {}".format(n, unit) if unit == "Б" else "{:.1f} {}".format(n, unit)
+        n /= 1024.0
+    return "{:.1f} ТБ".format(n)
+
+
+def list_dir(path):
+    try:
+        entries = []
+        for name in sorted(os.listdir(path), key=lambda s: s.lower()):
+            if name.startswith(".") and name not in (".tactos",):
+                continue
+            p = os.path.join(path, name)
+            try:
+                if os.path.isdir(p):
+                    entries.append({"name": name, "path": p, "dir": True, "size": ""})
+                else:
+                    entries.append({"name": name, "path": p, "dir": False,
+                                    "size": human(os.path.getsize(p))})
+            except OSError:
+                continue
+        return entries
+    except PermissionError:
+        return None
+
+
+EXE_SKIP = {"/proc", "/sys", "/dev", "/run", "/snap"}
+
+
+def find_exe(limit=40):
+    roots = ["/home/touch", "/media", "/mnt"]
+    found = []
+    paths_seen = set()
+    seen = set()
+    for root in roots:
+        if not os.path.isdir(root) or root in seen:
+            continue
+        seen.add(root)
+        for dirpath, dirnames, filenames in os.walk(root):
+            if any(dirpath.startswith(s) for s in EXE_SKIP):
+                dirnames[:] = []
+                continue
+            dirnames[:] = [d for d in dirnames
+                           if not d.startswith(".")
+                           and d not in ("node_modules", "Windows", "Program Files",
+                                         "Program Files (x86)", "wine-test")][:12]
+            for fn in filenames:
+                if fn.lower().endswith((".exe", ".msi")):
+                    p = os.path.join(dirpath, fn)
+                    if p in paths_seen:
+                        continue
+                    paths_seen.add(p)
+                    try:
+                        found.append({"name": fn, "path": p,
+                                      "size": human(os.path.getsize(p))})
+                    except OSError:
+                        pass
+                    if len(found) >= limit:
+                        return found
+    return found
+
+
+def wine_launch(path):
+    env = dict(os.environ)
+    env["DISPLAY"] = ":0"
+    env["HOME"] = "/home/touch"
+    env["XAUTHORITY"] = "/home/touch/.Xauthority"
+    if not env.get("WINEPREFIX"):
+        env["WINEPREFIX"] = "/home/touch/.wine"
+    try:
+        subprocess.Popen(["runuser", "-u", "touch", "--", "wine", path],
+                         env=env, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return True, ""
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+
+
+# ---------------------------------------------------------------- updates
+
+def update_worker():
+    global _last_update_run
+    log = []
+    UPDATE_STATE.update(running=True, ok=False, log="")
+    try:
+        with APT_LOCK:
+            env = dict(os.environ)
+            env["DEBIAN_FRONTEND"] = "noninteractive"
+            log.append("$ apt-get update")
+            rc, out, err = run(["apt-get", "update"], timeout=600, env=env)
+            log.append((out + err).strip()[-4000:])
+            log.append("\n$ apt-get -y upgrade")
+            rc, out, err = run(["apt-get", "-y", "upgrade",
+                                "-o", "Dpkg::Options::=--force-confnew"],
+                               timeout=2400, env=env)
+            log.append((out + err).strip()[-6000:])
+            UPDATE_STATE["ok"] = rc == 0
+            UPDATE_STATE["log"] = "\n".join(log)
+            UPDATE_STATE["running"] = False
+            _last_update_run = time.time()
+    except Exception as exc:  # noqa: BLE001
+        UPDATE_STATE.update(running=False, ok=False, log="\n".join(log) + "\nОшибка: " + str(exc))
+
+
+# ---------------------------------------------------------------- http
+
+class Api(BaseHTTPRequestHandler):
+    server_version = "TactOS/" + VERSION
+
+    def log_message(self, *args):  # silence
+        pass
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False))
+
+    def _body(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(n) or b"{}")
+        except Exception:  # noqa: BLE001
+            return {}
+
+    # -------- GET
+    def do_GET(self):  # noqa: N802
+        u = urlparse(self.path)
+        p = u.path
+        q = parse_qs(u.query)
+        if p in ("/", "/index.html"):
+            return self._file(os.path.join(WEB_DIR, "index.html"), "text/html; charset=utf-8")
+        if p == "/install":
+            return self._file(os.path.join(WEB_DIR, "install.html"), "text/html; charset=utf-8")
+        if p.startswith("/static/"):
+            rel = p[len("/static/"):].replace("..", "")
+            return self._file(os.path.join(WEB_DIR, rel))
+        if p.startswith("/assets/"):
+            rel = p[len("/assets/"):].replace("..", "")
+            return self._file(os.path.join(WEB_DIR, "assets", rel))
+        if p == "/api/status":
+            vol = volume_get()
+            bat, chg = battery()
+            return self._json({
+                "net": net_name() is not None,
+                "net_name": net_name(),
+                "volume": vol if vol is not None else 60,
+                "brightness": brightness_get(),
+                "battery": bat, "charging": chg,
+                "version": VERSION})
+        if p == "/api/info":
+            mem = "—"
+            try:
+                with open("/proc/meminfo") as f:
+                    lines = f.read().splitlines()
+                total = int(lines[0].split()[1]) // 1024
+                avail = int(lines[2].split()[1]) // 1024
+                mem = "{} / {} МБ свободно".format(avail, total)
+            except Exception:  # noqa: BLE001
+                pass
+            up = "—"
+            try:
+                with open("/proc/uptime") as f:
+                    mins = int(float(f.read().split()[0]) // 60)
+                up = "{} ч {} мин".format(mins // 60, mins % 60)
+            except Exception:  # noqa: BLE001
+                pass
+            kern = os.uname().release
+            return self._json({"os_name": "TactOS {} «{}»".format(VERSION, CODENAME),
+                               "kernel": kern, "mem": mem, "uptime": up})
+        if p == "/api/wifi":
+            return self._json({"networks": wifi_list()})
+        if p == "/api/exe":
+            return self._json({"entries": find_exe()})
+        if p == "/api/files":
+            path = q.get("path", ["/home/touch"])[0]
+            path = os.path.normpath(path)
+            if not path.startswith("/"):
+                path = "/"
+            entries = list_dir(path)
+            if entries is None:
+                return self._json({"error": "Нет доступа"})
+            parent = os.path.dirname(path) or "/"
+            return self._json({"entries": entries, "parent": parent})
+        if p == "/api/read":
+            path = os.path.normpath(q.get("path", [""])[0])
+            try:
+                with open(path, "rb") as f:
+                    data = f.read(256 * 1024)
+                return self._json({"ok": True,
+                                   "content": data.decode("utf-8", "replace")})
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(exc)})
+        if p == "/api/clientlog":
+            with open("/tmp/tactos-client.log", "a") as f:
+                f.write(json.dumps(body, ensure_ascii=False) + "\n")
+            return self._json({"ok": True})
+        if p == "/api/notes":
+            try:
+                with open(NOTES_FILE) as f:
+                    return self._json({"content": f.read()})
+            except OSError:
+                return self._json({"content": ""})
+        if p == "/api/update/status":
+            return self._json(UPDATE_STATE)
+        if p == "/pick":
+            return self._json({"ok": False, "error": "use kdialog variant"})
+        self._send(404, "not found", "text/plain")
+
+    # -------- POST
+    def do_POST(self):  # noqa: N802
+        p = urlparse(self.path).path
+        body = self._body()
+
+        if p == "/api/launch":
+            key = body.get("key", "")
+            if key == "exe":
+                ok, err = try_launch("exe")
+                if not ok:
+                    launch_with_packages("exe")
+                return self._json({"ok": True, "error": err})
+            launch_with_packages(key)
+            return self._json({"ok": True})
+
+        if p == "/api/open":
+            path = body.get("path")
+            wine = body.get("wine")
+            cmd = body.get("cmd")
+            if wine and path:
+                os.chmod(os.path.dirname(path), 0o755)
+                ok, err = wine_launch(path)
+                return self._json({"ok": ok, "error": err})
+            if cmd:
+                ok, err = launch([cmd])
+                return self._json({"ok": ok, "error": err})
+            if path:
+                ok, err = launch(["xdg-open", path])
+                return self._json({"ok": ok, "error": err})
+            return self._json({"ok": False, "error": "no target"})
+
+        if p == "/api/power":
+            act = body.get("action")
+            if act == "shutdown":
+                subprocess.Popen(["systemctl", "poweroff", "--no-block"])
+            elif act == "reboot":
+                subprocess.Popen(["systemctl", "reboot", "--no-block"])
+            elif act == "logout":
+                subprocess.Popen(["bash", "/usr/local/bin/tactos-logout"])
+            return self._json({"ok": True})
+
+        if p == "/api/volume":
+            volume_set(int(body.get("value", 60)))
+            return self._json({"ok": True})
+
+        if p == "/api/brightness":
+            ok = brightness_set(int(body.get("value", 80)))
+            return self._json({"ok": ok})
+
+        if p == "/api/screenshot":
+            import glob, subprocess, time as _t
+            shot = os.path.join(os.path.expanduser("~touch"), "Pictures",
+                                "shot-%s.png" % _t.strftime("%Y%m%d-%H%M%S"))
+            try:
+                os.makedirs(os.path.dirname(shot), mode=0o755, exist_ok=True)
+                disp = os.environ.get("DISPLAY", ":0")
+                subprocess.run(["import", "-window", "root", shot], timeout=12,
+                               env={**os.environ, "DISPLAY": disp})
+                if os.path.exists(shot):
+                    try: subprocess.run(["chown", "touch:touch", shot], timeout=5)
+                    except Exception: pass
+            except Exception as e:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(e)})
+            return self._json({"ok": os.path.exists(shot), "path": shot})
+
+        if p in ("/api/wifi/on", "/api/wifi/off"):
+            want = p.endswith("/on")
+            try:
+                subprocess.run(["rfkill", "unblock" if want else "block", "wifi"], timeout=8)
+                subprocess.run(["nmcli", "radio", "wifi", "on" if want else "off"], timeout=8)
+            except Exception:  # noqa: BLE001
+                pass
+            return self._json({"ok": True, "wifi": want})
+
+        if p == "/api/wifi/connect":
+            ok, err = wifi_connect(body.get("ssid", ""), body.get("password", ""))
+            return self._json({"ok": ok, "error": err})
+
+        if p == "/api/update/start":
+            if time.time() - _last_update_run < 30 or UPDATE_STATE["running"]:
+                return self._json({"ok": True, "running": UPDATE_STATE["running"]})
+            threading.Thread(target=update_worker, daemon=True).start()
+            return self._json({"ok": True})
+
+        if p == "/api/password":
+            pw = body.get("password", "")
+            if len(pw) < 4:
+                return self._json({"ok": False, "error": "Пароль слишком короткий"})
+            try:
+                p1 = subprocess.run(["chpasswd"], input="touch:{}\nroot:{}\n".format(pw, pw),
+                                    text=True, capture_output=True, timeout=20)
+                os.makedirs("/etc/sudoers.d", exist_ok=True)
+                ok = p1.returncode == 0
+                return self._json({"ok": ok, "error": "" if ok else p1.stderr})
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(exc)})
+
+        if p == "/api/notes":
+            try:
+                os.makedirs(os.path.dirname(NOTES_FILE), exist_ok=True)
+                with open(NOTES_FILE, "w") as f:
+                    f.write(body.get("content", ""))
+                subprocess.run(["chown", "-R", "touch:touch", "/home/touch/.tactos"])
+                return self._json({"ok": True})
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(exc)})
+
+        if p == "/api/upload":
+            # handled via multipart parsing
+            return self._json({"ok": False, "error": "multipart on separate route"})
+
+        self._json({"ok": False, "error": "unknown"}, 404)
+
+    # -------- static helper
+    def _file(self, path, ctype=None):
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            return self._send(404, "not found", "text/plain")
+        if ctype is None:
+            ext = os.path.splitext(path)[1]
+            ctype = {"html": "text/html; charset=utf-8",
+                     "css": "text/css; charset=utf-8",
+                     "js": "application/javascript; charset=utf-8",
+                     "png": "image/png", "svg": "image/svg+xml",
+                     "jpg": "image/jpeg", "ico": "image/x-icon"}.get(ext[1:], "application/octet-stream")
+        self._send(200, data, ctype)
+
+
+def main():
+    os.makedirs("/home/touch/.tactos", exist_ok=True)
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    srv = ThreadingHTTPServer(("127.0.0.1", 8765), Api)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

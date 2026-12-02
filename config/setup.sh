@@ -1,0 +1,377 @@
+#!/bin/bash
+# ============================================================================
+# TactOS — in-chroot configuration script.
+# Runs inside the freshly bootstrapped Debian rootfs (see build.sh).
+# Expects the project copied to /builder inside the rootfs.
+# ============================================================================
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C.UTF-8
+export HOME=/root
+
+ARCH="$(dpkg --print-architecture)"
+BUILDER=/builder
+OVERLAY=$BUILDER/rootfs-overlay
+
+echo "=== [setup] architecture: $ARCH ==="
+
+# не запускать сервисы во время сборки
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+chmod 755 /usr/sbin/policy-rc.d
+
+# ---------------------------------------------------------------- apt config
+# save space: no docs/man pages, no recommends
+cat > /etc/dpkg/dpkg.cfg.d/99-tactos <<'EOF'
+path-exclude=/usr/share/doc/*
+path-exclude=/usr/share/man/*
+path-exclude=/usr/share/help/*
+path-exclude=/usr/lib/debug/*
+EOF
+cat > /etc/apt/apt.conf.d/99-tactos <<'EOF'
+APT::Install-Recommends "false";
+APT::Install-Suggests "false";
+Acquire::Languages "none";
+EOF
+
+# HTTPS sources (also fixes the Debian trixie "missing newline" bug)
+cat > /etc/apt/sources.list <<'EOF'
+deb https://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+deb https://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+deb https://security.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+EOF
+rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+# важно: убрать системные репозитории с ISO (иначе apt зациклится на cdrom)
+sed -i '/^deb cdrom/d' /etc/apt/sources.list 2>/dev/null || true
+
+if [ "$ARCH" = "amd64" ]; then
+  dpkg --add-architecture i386
+fi
+
+apt-get update -q
+
+# ---------------------------------------------------------------- packages
+CORE_PKGS=(
+  ca-certificates curl wget less nano htop file unzip zip rsync usbutils
+  pciutils kmod udev uuid-runtime
+  dbus dbus-x11 polkitd pkexec sudo
+  locales tzdata console-setup kbd
+  network-manager wpasupplicant rfkill iproute2 isc-dhcp-client
+  ntfs-3g exfatprogs dosfstools udisks2 gvfs gvfs-backends
+  pipewire pipewire-pulse wireplumber pulseaudio-utils alsa-utils
+  bluez cups
+  xinit xauth xserver-xorg xserver-xorg-core xserver-xorg-input-libinput
+  xserver-xorg-video-amdgpu xserver-xorg-video-intel xserver-xorg-video-nouveau
+  xserver-xorg-video-vesa
+  x11-xserver-utils x11-xkb-utils xkb-data
+  openbox
+  python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+  xterm pcmanfm firefox-esr e2fsprogs xdg-utils
+  kdialog zenity xdotool
+  fonts-dejavu-core fonts-noto-core
+  linux-image-amd64 initramfs-tools
+  openssh-server
+)
+EXTRA_PKGS=(
+  iw cifs-utils usb-modeswitch
+  xserver-xorg-input-evdev xserver-xorg-video-radeon xserver-xorg-video-fbdev
+  x11-utils onboard fonts-liberation2 fonts-terminus
+  fonts-unifont
+  cups-filters system-config-printer-udev
+  firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211
+  firmware-misc-nonfree firmware-amd-graphics firmware-linux-free
+)
+apt-get install -y -q "${CORE_PKGS[@]}"
+apt-get install -y -q "${EXTRA_PKGS[@]}" || echo "WARN: часть доп. пакетов недоступна (не критично)"
+
+if [ "$ARCH" = "amd64" ]; then
+  apt-get install -y -q wine wine64 wine32 winetricks cabextract \
+    || echo "WARN: wine install failed (continuing)"
+fi
+
+# syslinux: нужен для BIOS-загрузки живого образа
+apt-get install -y -q isolinux syslinux-common || true
+
+# sanity checks: the build must contain these
+for critical in /usr/bin/Xorg /usr/bin/openbox /usr/bin/python3 /usr/bin/xterm \
+                /usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit2-4.1.typelib \
+                /usr/sbin/NetworkManager /boot/vmlinuz-*; do
+  if ! ls $critical >/dev/null 2>&1; then
+    echo "FATAL: missing critical component: $critical" >&2
+    exit 1
+  fi
+done
+
+# консоль: кириллица и крупный шрифт
+cat > /etc/vconsole.conf <<'EOF'
+KEYMAP=us
+FONT=Uni2-Terminus16
+EOF
+mkdir -p /etc/systemd/system/console-setup.service.d
+cat > /etc/systemd/system/console-setup.service.d/override.conf <<'EOF'
+[Service]
+Environment=LOADKEYS=1
+EOF
+
+# ---------------------------------------------------------------- users
+groupadd -f touch 2>/dev/null || true
+if ! id touch >/dev/null 2>&1; then
+  useradd -m -g touch -s /bin/bash -c "TactOS user" touch \
+    || useradd -m -g touch -s /bin/bash touch
+fi
+for grp in sudo audio video plugdev netdev input render; do
+  getent group "$grp" >/dev/null || groupadd -f "$grp"
+  usermod -aG "$grp" touch 2>/dev/null || true
+done
+echo 'touch:touch' | chpasswd
+echo 'root:root' | chpasswd
+
+# ---------------------------------------------------------------- hostname / locale
+echo tactos > /etc/hostname
+cat > /etc/hosts <<'EOF'
+127.0.0.1 localhost
+127.0.1.1 tactos
+::1       localhost ip6-localhost
+EOF
+cat > /etc/machine-info <<'EOF'
+PRETTY_HOSTNAME="TactOS"
+EOF
+
+sed -i 's/^# *ru_RU.UTF-8 UTF-8/ru_RU.UTF-8 UTF-8/; s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen || true
+echo "ru_RU.UTF-8 UTF-8" >> /etc/locale.gen
+echo "en_US.UTF-8 UTF-8" >> /etc/locale.gen
+locale-gen >/dev/null 2>&1 || true
+cat > /etc/default/locale <<'EOF'
+LANG=ru_RU.UTF-8
+LANGUAGE=ru_RU:ru:en
+LC_TIME=ru_RU.UTF-8
+EOF
+ln -sf /usr/share/zoneinfo/Europe/Moscow /etc/localtime
+echo "Europe/Moscow" > /etc/timezone
+
+# console keymap + X keyboard layouts (Win+Space toggles ru/en)
+cat > /etc/default/keyboard <<'EOF'
+XKBMODEL="pc105"
+XKBLAYOUT="us,ru"
+XKBVARIANT=","
+XKBOPTIONS="grp:win_space_toggle"
+BACKSPACE="guess"
+EOF
+cat > /etc/default/console-setup <<'EOF'
+ACTIVE_CONSOLES="/dev/tty[1-6]"
+CHARMAP="UTF-8"
+CODESET="CyrSlav"
+FONTFACE="Terminus"
+FONTSIZE="16x32"
+EOF
+
+# ---------------------------------------------------------------- fstab / boot
+cat > /etc/fstab <<'EOF'
+# TactOS runs from the ISO image; the live system adds its own overlay.
+proc  /proc  proc  defaults  0 0
+sysfs /sys   sysfs defaults  0 0
+EOF
+
+# X-сессия TactOS: подменяем системный xinitrc, чтобы любой startx/xinit
+# открывал наш сенсорный интерфейс, а не fallback-оконный менеджер
+if [ -f /etc/X11/xinit/xinitrc ] && [ ! -f /etc/X11/xinit/xinitrc.debian ]; then
+  mv /etc/X11/xinit/xinitrc /etc/X11/xinit/xinitrc.debian
+fi
+cat > /etc/X11/xinit/xinitrc <<'EOF'
+#!/bin/sh
+exec /usr/local/bin/tactos-session
+EOF
+chmod 755 /etc/X11/xinit/xinitrc
+
+cat > /home/touch/.xinitrc <<'EOF'
+#!/bin/sh
+exec /usr/local/bin/tactos-session
+EOF
+cat > /home/touch/.xsession <<'EOF'
+#!/bin/sh
+exec /usr/local/bin/tactos-session
+EOF
+chmod 755 /home/touch/.xinitrc /home/touch/.xsession
+chown touch:touch /home/touch/.xinitrc /home/touch/.xsession
+
+# touch input defaults
+mkdir -p /etc/X11/xorg.conf.d
+cat > /etc/X11/xorg.conf.d/30-tactos-touch.conf <<'EOF'
+Section "InputClass"
+    Identifier "tactos-touchscreen"
+    MatchIsTouchscreen "on"
+    Driver "libinput"
+    Option "Tapping" "on"
+    Option "TappingButtonMap" "lrm"
+    Option "AccelSpeed" "0"
+EndSection
+
+Section "InputClass"
+    Identifier "tactos-touchpad"
+    MatchIsTouchpad "on"
+    Driver "libinput"
+    Option "Tapping" "on"
+    Option "NaturalScrolling" "false"
+EndSection
+EOF
+
+cat > /etc/X11/xorg.conf.d/10-tactos-screens.conf <<'EOF'
+Section "ServerFlags"
+    Option "BlankTime" "0"
+    Option "StandbyTime" "0"
+    Option "SuspendTime" "0"
+    Option "OffTime" "0"
+EndSection
+EOF
+
+# ---------------------------------------------------------------- systemd units
+cat > /etc/systemd/system/actdbus.service <<'EOF'
+[Unit]
+Description=TactOS system D-Bus broker
+After=dbus.socket
+DefaultDependencies=no
+[Service]
+ExecStart=/usr/bin/dbus-daemon --system --nofork
+Type=simple
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/tactos.service <<'EOF'
+[Unit]
+Description=TactOS system service (touch UI backend)
+After=network.target actdbus.service
+Wants=actdbus.service
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/tactos/tools/server.py
+Restart=always
+RestartSec=2
+User=root
+Environment=DISPLAY=:0
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/tactos-wineboot.service <<'EOF'
+[Unit]
+Description=TactOS: prepare Wine prefix for the touch user
+After=multi-user.target
+ConditionPathExists=/usr/bin/wine
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tactos-wineboot
+TimeoutStartSec=600
+RemainAfterExit=yes
+EOF
+# run once on first boot
+systemctl enable tactos-wineboot.service >/dev/null 2>&1 || true
+
+# показать реальный ход загрузки (не только splash) для отладки
+sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet"/' /etc/default/grub 2>/dev/null || true
+
+# autologin touch on VT1 (console -> startx -> touch shell)
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin touch --noclear %I $TERM
+Type=idle
+EOF
+# на остальных VT — обычный логин пользователя touch без пароля (LIVE-система)
+mkdir -p /etc/systemd/system/getty@.service.d
+cat > /etc/systemd/system/getty@.service.d/tactos-nopasswd.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin touch --noclear %I $TERM
+EOF
+# live-config оставляет своего пользователя "user" — убираем его автологин
+rm -f /etc/systemd/system/getty@tty1.service.d/*user* 2>/dev/null || true
+for d in /run/live/rootfs/home/* ; do :; done 2>/dev/null || true
+
+systemctl enable NetworkManager >/dev/null 2>&1 || true
+systemctl enable bluetooth   >/dev/null 2>&1 || true
+systemctl enable cups        >/dev/null 2>&1 || true
+systemctl enable tactos.service >/dev/null 2>&1 || true
+systemctl enable actdbus.service >/dev/null 2>&1 || true
+systemctl enable getty@tty1.service >/dev/null 2>&1 || true
+systemctl enable ssh.service >/dev/null 2>&1 || true
+ssh-keygen -A >/dev/null 2>&1 || true
+systemctl mask lightdm gdm3 sddm display-manager 2>/dev/null >/dev/null || true
+# no first-boot wizard prompts
+systemctl mask systemd-firstboot.service >/dev/null 2>&1 || true
+systemctl disable apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
+
+# ---------------------------------------------------------------- overlay files
+cp -a "$OVERLAY"/. /
+chmod 755 /usr/local/bin/tactos-*
+chmod 644 /opt/tactos/tools/*.py 2>/dev/null || true
+chmod 755 /opt/tactos/tools/*.py
+chown -R touch:touch /home/touch
+chown root:root /opt/tactos -R
+
+mkdir -p /home/touch/Desktop /home/touch/Documents /home/touch/Downloads /home/touch/Pictures /home/touch/.tactos
+cat > /home/touch/Desktop/README.txt <<'EOF'
+TactOS — быстрый старт
+======================
+
+1. Файлы:    встроенное приложение «Файлы» (домашняя папка, USB, C: после Wine)
+2. .exe:     приложение «Установка программ» или двойной клик по .exe в «Файлах»
+3. Wi-Fi:    «Настройки» → Wi-Fi
+4. Терминал: консоль Debian (sudo пароль: touch — смените в Настройках!)
+5. Кнопка питания на нижней панели: выключить / перезагрузить / выйти в консоль
+
+Сменить пароли: Настройки → Администратор.
+ISO-сборку и прошивку см. README проекта.
+EOF
+chown -R touch:touch /home/touch
+
+cat > /etc/issue <<'EOF'
+
+  TactOS 1.0 «Такт» — touch-first Linux
+  Логин: touch   Пароль: touch
+  (после входа в консоль автоматически запустится графический интерфейс)
+
+EOF
+cat > /etc/motd <<'EOF'
+Добро пожаловать в TactOS.
+Системные команды: tactos-sysupdate — обновить пакеты, tactos-launch — запустить интерфейс.
+EOF
+
+# ---------------------------------------------------------------- initramfs
+cat > /etc/initramfs-tools/conf.d/tactos <<'EOF'
+MODULES=most
+COMPRESS=zstd
+RESUME=none
+EOF
+mkdir -p /etc/initramfs-tools/hooks
+cat > /etc/initramfs-tools/modules <<'EOF'
+# storage / live boot
+sr_mod
+cdrom
+isofs
+overlay
+loop
+# input for touch panels
+hid_multitouch
+hid_generic
+usbhid
+# common usb
+usb_storage
+uas
+# file systems
+vfat
+ntfs3
+exfat
+# graphics early KMS
+i915
+amdgpu
+nouveau
+EOF
+
+# apt cleanup path used by the GUI updater
+cat > /etc/apt/apt.conf.d/99tactos-hardening <<'EOF'
+Acquire::http::Timeout "30";
+Acquire::https::Timeout "30";
+EOF
+
+echo "=== [setup] done ==="

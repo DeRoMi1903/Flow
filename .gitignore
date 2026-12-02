@@ -1,0 +1,6 @@
+work/
+out/
+*.iso
+*.squashfs
+__pycache__/
+*.pyc

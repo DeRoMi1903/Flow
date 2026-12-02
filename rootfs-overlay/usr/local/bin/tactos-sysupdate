@@ -1,0 +1,5 @@
+#!/bin/bash
+# Update TactOS packages (console version of the GUI updater)
+echo "== TactOS: apt update & upgrade =="
+DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade
+echo "== done: reboot is recommended =="

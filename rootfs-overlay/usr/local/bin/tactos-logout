@@ -1,0 +1,11 @@
+#!/bin/bash
+touch /tmp/tactos-session-end
+chmod 666 /tmp/tactos-session-end
+pkill -u touch -f "engine.py" 2>/dev/null
+sleep 0.4
+pkill -u touch -x openbox 2>/dev/null
+pkill -u touch -x pipewire 2>/dev/null
+pkill -u touch -x wireplumber 2>/dev/null
+pkill -u touch -x Xorg 2>/dev/null
+pkill -u touch -x X 2>/dev/null
+exit 0

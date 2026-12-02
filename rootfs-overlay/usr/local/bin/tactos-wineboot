@@ -1,0 +1,13 @@
+#!/bin/bash
+# Create/refresh the Wine prefix for the touch user (idempotent)
+export HOME=/home/touch
+export WINEPREFIX=/home/touch/.wine
+export WINEDLLOVERRIDES="mscoree,mshtml="
+export DISPLAY=:0
+runuser -u touch -- mkdir -p /home/touch/.wine
+if [ ! -f /home/touch/.wine/system.reg ]; then
+    runuser -u touch -- env WINEPREFIX=$WINEPREFIX WINEDLLOVERRIDES=$WINEDLLOVERRIDES wineboot -u >/tmp/wineboot.log 2>&1 || true
+fi
+# sensible defaults: Windows 10, no crash dialogs
+runuser -u touch -- env WINEPREFIX=$WINEPREFIX WINEDLLOVERRIDES=$WINEDLLOVERRIDES winetricks -q --force win10 >/dev/null 2>&1 || true
+exit 0

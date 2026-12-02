@@ -1,0 +1,6 @@
+#!/bin/bash
+# TactOS — launch the graphical touch session on VT1
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
+    exec startx /usr/local/bin/tactos-session -- :0 vt1 -keeptty -nolisten tcp
+fi

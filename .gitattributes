@@ -1,0 +1,16 @@
+# Shell scripts must keep LF endings even on Windows checkouts,
+# otherwise bash inside GitHub Actions fails with CRLF errors.
+*.sh        text eol=lf
+tools/*     text eol=lf
+*.py        text eol=lf
+Dockerfile  text eol=lf
+
+# Windows launcher must keep CRLF so cmd.exe parses it correctly.
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+
+# Binary assets
+*.jpg       binary
+*.png       binary
+*.ttf       binary
+*.iso       binary

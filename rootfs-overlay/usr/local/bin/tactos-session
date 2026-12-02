@@ -1,0 +1,48 @@
+#!/bin/bash
+# TactOS — X session (openbox WM + fullscreen touch shell)
+export DISPLAY=:0
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+[ -d "$XDG_RUNTIME_DIR" ] || { mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"; }
+
+# keyboard layouts: English + Russian, toggle with Win+Space
+setxkbmap -layout us,ru -option grp:win_space_toggle 2>/dev/null || true
+# disable screen blanking, enable DPMS saves only when idle long
+xset s off -dpms 2>/dev/null || true
+xsetroot -solid "#070b14" 2>/dev/null || true
+
+# dbus for apps (firefox, kdialog, notifications)
+if command -v dbus-launch >/dev/null; then eval "$(dbus-launch --sh-syntax)"; fi
+
+# audio stack (pipewire) in non-systemd sessions
+if command -v pipewire >/dev/null; then
+    pipewire >/dev/null 2>&1 &
+    sleep 0.3
+    command -v wireplumber >/dev/null && wireplumber >/dev/null 2>&1 &
+fi
+
+# hide text cursor
+xsetroot -cursor_name left_ptr 2>/dev/null || true
+
+# window manager for Wine / app windows
+command -v openbox >/dev/null && openbox --config-file /etc/xdg/openbox/rc.xml >/dev/null 2>&1 &
+
+rm -f /tmp/tactos-session-end
+# engine loop: restart UI if it ever crashes; exit to console on logout
+FIRST_FAIL=0
+while [ ! -f /tmp/tactos-session-end ]; do
+    PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 /opt/tactos/tools/engine.py >>/tmp/tactos-engine.log 2>&1
+    # engine exited; if it were killed by logout, exit quietly
+    [ -f /tmp/tactos-session-end ] && break
+    # something went wrong: after 3 immediate failures show a readable message
+    # instead of leaving the user on a black screen
+    FIRST_FAIL=$((FIRST_FAIL+1))
+    if [ "$FIRST_FAIL" -ge 3 ]; then
+        command -v xmessage >/dev/null && \
+            xmessage -center -buttons "Перезапустить:0" -default "Перезапустить" \
+            "TactOS: интерфейс остановлен.\nЖурнал: /tmp/tactos-engine.log\nТапните «Перезапустить» или перезагрузите систему." \
+            && FIRST_FAIL=0
+    fi
+    sleep 2
+done
+exit 0

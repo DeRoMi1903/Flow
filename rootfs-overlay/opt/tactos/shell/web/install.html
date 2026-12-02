@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>TactOS — Установка программ</title>
+<style>
+  :root{
+    --bg0:#070b14; --bg1:#0d1526; --bg2:#141d33;
+    --card:rgba(255,255,255,.065); --card-hover:rgba(255,255,255,.12);
+    --stroke:rgba(255,255,255,.10); --text:#eef2ff; --text-dim:rgba(238,242,255,.62); --text-faint:rgba(238,242,255,.38);
+    --accent:#7c5cff; --accent2:#22d3ee; --danger:#ff5c6c; --ok:#34d399;
+    --font:"Inter","Segoe UI","Noto Sans","DejaVu Sans",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{height:100%; margin:0; overflow:hidden}
+  body{font-family:var(--font); color:var(--text); display:flex; flex-direction:column;
+    background:
+      radial-gradient(1100px 700px at 12% -10%, rgba(124,92,255,.22), transparent 60%),
+      radial-gradient(900px 600px at 105% 15%, rgba(34,211,238,.14), transparent 55%),
+      linear-gradient(160deg, var(--bg0) 0%, var(--bg1) 55%, var(--bg2) 100%);}
+  header{display:flex; align-items:center; gap:22px; padding:34px 48px 8px}
+  .back{width:64px; height:64px; border-radius:20px; background:var(--card); border:1px solid var(--stroke);
+    display:flex; align-items:center; justify-content:center; flex:0 0 auto; transition:transform .1s}
+  .back:active{transform:scale(.92)}
+  .back svg{width:28px; height:28px; stroke:var(--text)}
+  h1{margin:0; font-size:clamp(26px,3vw,38px); font-weight:700; letter-spacing:.3px}
+  header p{margin:4px 0 0; color:var(--text-dim); font-size:15px}
+  main{flex:1; overflow-y:auto; padding:26px 48px 48px; display:grid; gap:22px;
+    grid-template-columns:1.2fr .8fr; align-content:start}
+  main::-webkit-scrollbar{width:8px}
+  main::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15); border-radius:4px}
+  .drop{min-height:300px; border-radius:34px; border:3px dashed rgba(124,92,255,.45);
+    background:rgba(124,92,255,.06); display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:16px; text-align:center; padding:36px; transition:background .15s, border-color .15s}
+  .drop.on{background:rgba(124,92,255,.18); border-color:var(--accent2)}
+  .drop svg{width:84px; height:84px; stroke:var(--accent2); opacity:.9}
+  .drop .big{font-size:24px; font-weight:650}
+  .drop .small{color:var(--text-dim); font-size:15px; line-height:1.55; max-width:440px}
+  .btn{height:72px; border-radius:22px; background:linear-gradient(135deg,var(--accent),#5b3fd4);
+    font-family:var(--font); font-size:17px; font-weight:650; color:#fff; border:0; width:100%;
+    display:flex; align-items:center; justify-content:center; gap:12px; transition:transform .1s;
+    box-shadow:0 12px 30px rgba(124,92,255,.35)}
+  .btn:active{transform:scale(.98)}
+  .btn svg{width:24px; height:24px; stroke:#fff}
+  .btn.ghost{background:var(--card); border:1px solid var(--stroke); box-shadow:none; color:var(--text)}
+  .btn.ghost svg{stroke:var(--text)}
+  .col{display:flex; flex-direction:column; gap:18px}
+  .card{background:var(--card); border:1px solid var(--stroke); border-radius:28px; padding:28px}
+  .card h3{margin:0 0 14px; font-size:14px; letter-spacing:1.4px; text-transform:uppercase; color:var(--accent2)}
+  .log{height:260px; overflow-y:auto; background:rgba(0,0,0,.35); border-radius:18px; padding:16px 18px;
+    font-family:"DejaVu Sans Mono",monospace; font-size:12.5px; line-height:1.55; color:#9fb0d6; white-space:pre-wrap}
+  .steps{display:flex; flex-direction:column; gap:12px; color:var(--text-dim); font-size:14.5px; line-height:1.5}
+  .steps b{color:var(--text)}
+  .exe-list .row{display:flex; align-items:center; gap:14px; padding:14px 16px; border-radius:16px;
+    background:rgba(0,0,0,.2); margin-bottom:10px}
+  .exe-list .row svg{width:26px; height:26px; stroke:#a78bfa; flex:0 0 auto}
+  .exe-list .row .fn{flex:1; font-size:14.5px; font-weight:550; word-break:break-all}
+  .exe-list .row button{width:52px; height:52px; border-radius:14px; background:rgba(124,92,255,.25);
+    border:1px solid rgba(124,92,255,.45); display:flex; align-items:center; justify-content:center}
+  .exe-list .row button svg{stroke:var(--text); width:22px; height:22px}
+  .empty{color:var(--text-faint); font-size:14px; text-align:center; padding:18px 0}
+  .toasts{position:fixed; top:26px; left:50%; transform:translateX(-50%); z-index:100; display:flex; flex-direction:column; gap:10px; align-items:center; pointer-events:none}
+  .toast{padding:16px 26px; border-radius:18px; background:rgba(20,28,48,.92); border:1px solid var(--stroke);
+    font-size:15.5px; font-weight:550; box-shadow:0 16px 50px rgba(0,0,0,.5); animation:pop .25s ease}
+  @keyframes pop{from{opacity:0; transform:translateY(-8px) scale(.96)} to{opacity:1; transform:none}}
+  @media (max-width:1000px){ main{grid-template-columns:1fr} header{padding:24px 26px 6px} main{padding:20px 26px 40px} }
+</style>
+</head>
+<body>
+<div class="toasts" id="toasts"></div>
+<header>
+  <button class="back" title="Домой" onclick="location.href='/'">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8l9 8"/><path d="M5 10v10h14V10"/></svg>
+  </button>
+  <button class="back" onclick="history.back()">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6l6-6"/></svg>
+  </button>
+  <div>
+    <h1>Установка программ</h1>
+    <p>Windows-программы (.exe, .msi) и установщики запускаются через встроенный слой Wine</p>
+  </div>
+</header>
+<main>
+  <div class="col">
+    <div class="drop" id="drop">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <path d="M17 8l-5-5l-5 5"/><path d="M12 3v13"/>
+      </svg>
+      <div class="big">Перетащите установщик сюда</div>
+      <div class="small">Файлы .exe и .msi из этой папки, с USB-накопителя или из «Файлов». Либо выберите установщик на диске ниже.</div>
+    </div>
+    <button class="btn" onclick="pickFile()">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+      Выбрать .exe / .msi на диске
+    </button>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <h3>Найденные установщики</h3>
+      <div class="exe-list" id="exe-list"><div class="empty">Ищу .exe и .msi…</div></div>
+    </div>
+    <div class="card">
+      <h3>Журнал Wine</h3>
+      <div class="log" id="log">Ожидание запуска…</div>
+    </div>
+    <div class="card">
+      <h3>Как это работает</h3>
+      <div class="steps">
+        <div><b>1.</b> Установщик запускается в окне Wine прямо на рабочем столе TactOS.</div>
+        <div><b>2.</b> Пройдите установку как в Windows — кнопки «Далее» работают на сенсоре.</div>
+        <div><b>3.</b> Установленные программы появятся в меню «Файлы» → C: → Program Files.</div>
+        <div><b>4.</b> Для сложных программ переключите Wine на Windows 10 в настройках (кнопка ниже вызовет winecfg).</div>
+      </div>
+      <button class="btn ghost" style="margin-top:18px" onclick="winecfg()">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.09a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
+        Настройки Wine (winecfg)
+      </button>
+    </div>
+  </div>
+</main>
+
+<script>
+const EXE_IC = '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M8 14l2.5 2.5L8 19"/><path d="M13 19h4"/></svg>';
+const RUN_IC = '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M5 3l14 9l-14 9V3z"/></svg>';
+
+function toast(msg){
+  const box = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast'; el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(()=>el.remove(), 2600);
+}
+function setLog(t){
+  const log = document.getElementById('log');
+  log.textContent = t; log.scrollTop = log.scrollHeight;
+}
+async function searchExe(){
+  const list = document.getElementById('exe-list');
+  try{
+    const r = await (await fetch('/api/exe')).json();
+    if (!r.entries || !r.entries.length){ list.innerHTML = '<div class="empty">Пока пусто — перетащите .exe сюда или выберите вручную</div>'; return; }
+    list.innerHTML = r.entries.map(e=>`
+      <div class="row">${EXE_IC}<div class="fn">${e.name}</div>
+        <button onclick="runExe('${e.path.replace(/'/g,"\\'")}')">${RUN_IC}</button>
+      </div>`).join('');
+  }catch(e){ list.innerHTML = '<div class="empty">Служба недоступна</div>'; }
+}
+async function runExe(path){
+  toast('Запускаю установщик через Wine…');
+  setLog('wine "'+path+'"\n\nПрогресс загрузки Wine (первый запуск может занять до минуты)…');
+  try{
+    const r = await (await fetch('/api/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path, wine:true})})).json();
+    if (r.ok) setLog('Wine запущен для:\n'+path+'\n\nОкно установщика откроется поверх рабочего стола.');
+    else setLog('Ошибка: ' + (r.error||'не удалось запустить'));
+  }catch(e){ setLog('Сбой связи с системой'); }
+}
+async function pickFile(){
+  try{
+    const r = await (await fetch('/pick')).json();
+    if (r.path) runExe(r.path);
+    else if (r.error && r.error !== 'cancelled') toast('Диалог не открылся');
+  }catch(e){ toast('Диалог недоступен'); }
+}
+function winecfg(){
+  fetch('/api/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd:'winecfg'})});
+  toast('Открываю winecfg…');
+}
+/* drag & drop */
+const drop = document.getElementById('drop');
+['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev, e=>{e.preventDefault(); drop.classList.add('on');}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev, e=>{e.preventDefault(); drop.classList.remove('on');}));
+drop.addEventListener('drop', async e=>{
+  e.preventDefault();
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!f){ toast('Не удалось прочитать файл'); return; }
+  toast('Загружаю установщик…');
+  const fd = new FormData(); fd.append('file', f);
+  try{
+    const r = await (await fetch('/api/upload',{method:'POST',body:fd})).json();
+    if (r.ok){ toast('Файл на месте. Запускаю…'); runExe(r.path); searchExe(); }
+    else toast('Ошибка загрузки');
+  }catch(err){ toast('Ошибка загрузки'); }
+});
+searchExe();
+setInterval(searchExe, 8000);
+</script>
+</body>
+</html>
