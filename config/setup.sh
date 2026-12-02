@@ -71,7 +71,8 @@ CORE_PKGS=(
   linux-image-amd64 initramfs-tools
   openssh-server
   partclone gdisk parted dosfstools e2fsprogs util-linux coreutils
-  grub-efi-amd64-bin grub-pc-bin os-prober
+  grub-efi-amd64-bin grub-pc-bin grub2-common os-prober
+  grub-efi-amd64 efibootmgr
   systemd-boot-efi
 )
 EXTRA_PKGS=(

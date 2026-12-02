@@ -532,6 +532,13 @@ def main():
     need("mkfs.vfat", "EFI-раздел")
     need("rsync", "копирование системы")
     need("blkid", "идентификаторы разделов")
+    # grub-install comes from grub2-common, which used to be missing from the
+    # image: the install then "succeeded" and left an unbootable disk. Check it
+    # up front, before a single byte is copied.
+    for tool in ("grub-install", "grub-probe", "efibootmgr"):
+        if shutil.which(tool) is None and os.path.exists("/usr/sbin/" + tool) is False:
+            fail("В образе нет %s — установленная система не сможет загрузиться. "
+                 "Сообщите об этом, образ повреждён." % tool)
     # partprobe OR partx is enough (see the fallback where the table is read).
     if not any(os.path.exists(p) for p in
                ("/sbin/partprobe", "/usr/sbin/partprobe",
