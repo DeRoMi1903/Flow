@@ -535,8 +535,12 @@ def main():
     # grub-install comes from grub2-common, which used to be missing from the
     # image: the install then "succeeded" and left an unbootable disk. Check it
     # up front, before a single byte is copied.
-    for tool in ("grub-install", "grub-probe", "efibootmgr"):
-        if shutil.which(tool) is None and os.path.exists("/usr/sbin/" + tool) is False:
+    # efibootmgr is only needed on firmware UEFI; a BIOS machine never calls it.
+    boot_tools = ["grub-install", "grub-probe"]
+    if os.path.exists("/sys/firmware/efi"):
+        boot_tools.append("efibootmgr")
+    for tool in boot_tools:
+        if shutil.which(tool) is None and not os.path.exists("/usr/sbin/" + tool):
             fail("В образе нет %s — установленная система не сможет загрузиться. "
                  "Сообщите об этом, образ повреждён." % tool)
     # partprobe OR partx is enough (see the fallback where the table is read).
