@@ -1,0 +1,180 @@
+# TactOS — загрузочная заставка (Plymouth, script-тема).
+#
+# Чёрный фон, знак TactOS, полоса загрузки и проценты.
+# Кадры frame-01..frame-24 «печатают» знак и имя; после них логотип стоит
+# на месте, а полоса идёт по реальному ходу загрузки.
+#
+# Используется ТОЛЬКО тот API, который есть в script.so (сверено с бинарником):
+#   Image(path), image.Scale(w, h), image.Crop(x, y, w, h),
+#   image.GetWidth() / image.GetHeight(),
+#   Image.Text(text, r, g, b, alpha, font, align),
+#   Sprite(image), sprite.SetImage / SetX / SetY / SetZ / SetOpacity /
+#   SetPosition, Window.GetWidth / GetHeight / GetX / GetY,
+#   Window.SetBackgroundTopColor / SetBackgroundBottomColor,
+#   Math.Min / Math.Max / Math.Int,
+#   Plymouth.SetRefreshFunction / SetBootProgressFunction / SetMessageFunction.
+# Масштабируем саму картинку, а прогресс делаем обрезкой заполнения.
+
+Window.SetBackgroundTopColor(0.027, 0.043, 0.078);
+Window.SetBackgroundBottomColor(0.011, 0.016, 0.031);
+
+screen_width = Window.GetWidth();
+screen_height = Window.GetHeight();
+
+# ---------------------------------------------------------------- геометрия
+# Всё привязано к центру, поэтому одинаково смотрится на 1024x768,
+# 1280x800 и 1920x1080.
+scale = Math.Min(screen_width / 1920.0, screen_height / 1200.0);
+if (scale < 0.55) scale = 0.55;
+
+# ------------------------------------------------------------ кадры логотипа
+frames_count = 24;
+frame_index = 0;
+frames = [];
+
+# Имена кадров — литералами: в Plymouth-скрипте нет надёжного приведения
+# числа к строке, а кадров всего 24.
+frame_paths = [
+  "frames/frame-01.png", "frames/frame-02.png", "frames/frame-03.png",
+  "frames/frame-04.png", "frames/frame-05.png", "frames/frame-06.png",
+  "frames/frame-07.png", "frames/frame-08.png", "frames/frame-09.png",
+  "frames/frame-10.png", "frames/frame-11.png", "frames/frame-12.png",
+  "frames/frame-13.png", "frames/frame-14.png", "frames/frame-15.png",
+  "frames/frame-16.png", "frames/frame-17.png", "frames/frame-18.png",
+  "frames/frame-19.png", "frames/frame-20.png", "frames/frame-21.png",
+  "frames/frame-22.png", "frames/frame-23.png", "frames/frame-24.png"];
+
+for (i = 0; i < frames_count; i++)
+  {
+    img = Image(frame_paths[i]);
+    frames[i] = img.Scale(Math.Int(img.GetWidth() * scale),
+                          Math.Int(img.GetHeight() * scale));
+  }
+
+logo_image = frames[0];
+logo_sprite = Sprite(logo_image);
+logo_sprite.SetPosition(
+    Math.Int(screen_width / 2 - logo_image.GetWidth() / 2),
+    Math.Int(screen_height / 2 - logo_image.GetHeight() / 2 - 40 * scale), 10);
+
+# ------------------------------------------------------------ полоса загрузки
+bar_width = Math.Int(560 * scale);
+bar_height = Math.Int(6 * scale);
+if (bar_height < 4) bar_height = 4;
+bar_x = Math.Int(screen_width / 2 - bar_width / 2);
+bar_y = Math.Int(screen_height / 2 + 210 * scale);
+
+track_image = Image("bar-track.png");
+track_image = track_image.Scale(bar_width, bar_height);
+track_sprite = Sprite(track_image);
+track_sprite.SetPosition(bar_x, bar_y, 5);
+
+# заполнение: полная картинка + обрезка по текущей ширине
+fill_full = Image("bar-fill.png");
+fill_full = fill_full.Scale(bar_width, bar_height);
+fill_sprite = Sprite(fill_full.Crop(0, 0, 1, bar_height));
+fill_sprite.SetPosition(bar_x, bar_y, 6);
+
+# ------------------------------------------------------------ проценты
+# Готовим 101 картинку заранее, из литеральных строк. В языке Plymouth
+# приведение числа к строке ненадёжно, поэтому склейки «N %» в рантайме нет:
+# проценты берутся по индексу из этого массива.
+percent_labels = [
+  "0 %", "1 %", "2 %", "3 %", "4 %", "5 %", "6 %", "7 %", "8 %", "9 %",
+  "10 %", "11 %", "12 %", "13 %", "14 %", "15 %", "16 %", "17 %", "18 %", "19 %",
+  "20 %", "21 %", "22 %", "23 %", "24 %", "25 %", "26 %", "27 %", "28 %", "29 %",
+  "30 %", "31 %", "32 %", "33 %", "34 %", "35 %", "36 %", "37 %", "38 %", "39 %",
+  "40 %", "41 %", "42 %", "43 %", "44 %", "45 %", "46 %", "47 %", "48 %", "49 %",
+  "50 %", "51 %", "52 %", "53 %", "54 %", "55 %", "56 %", "57 %", "58 %", "59 %",
+  "60 %", "61 %", "62 %", "63 %", "64 %", "65 %", "66 %", "67 %", "68 %", "69 %",
+  "70 %", "71 %", "72 %", "73 %", "74 %", "75 %", "76 %", "77 %", "78 %", "79 %",
+  "80 %", "81 %", "82 %", "83 %", "84 %", "85 %", "86 %", "87 %", "88 %", "89 %",
+  "90 %", "91 %", "92 %", "93 %", "94 %", "95 %", "96 %", "97 %", "98 %", "99 %",
+  "100 %"];
+
+percent_images = [];
+for (i = 0; i <= 100; i++)
+  {
+    percent_images[i] = Image.Text(percent_labels[i], 1, 0.72, 0.82, 0.92,
+                                   "Open Sans 30");
+  }
+
+percent_sprite = Sprite(percent_images[0]);
+percent_center = Math.Int(screen_width / 2);
+percent_sprite.SetPosition(
+    Math.Int(percent_center - percent_images[0].GetWidth() / 2),
+    Math.Int(bar_y + bar_height + 16 * scale), 7);
+
+# ------------------------------------------------------------ статус
+status_text = "Загрузка…";
+status_image = Image.Text(status_text, 1, 0.38, 0.50, 0.64,
+                          "Open Sans 16");
+status_sprite = Sprite(status_image);
+status_sprite.SetPosition(
+    Math.Int(screen_width / 2 - status_image.GetWidth() / 2),
+    Math.Int(bar_y + bar_height + 64 * scale), 7);
+
+# ------------------------------------------------------------ состояние
+boot_percent = 0;
+shown_percent = 0;
+last_shown = -1;
+
+fun on_boot_progress(percent, duration)
+  {
+    boot_percent = percent;
+  }
+
+Plymouth.SetBootProgressFunction(on_boot_progress);
+
+# Плавное «догоняние» цели: полоса не дёргается на каждом шаге загрузки.
+fun on_refresh()
+  {
+    # кадры анимации — по одному за кадр обновления, проигрываются один раз
+    if (frame_index < frames_count)
+      {
+        logo_sprite.SetImage(frames[frame_index]);
+        frame_index++;
+      }
+
+    target = boot_percent * 100;
+    if (target > shown_percent)
+      shown_percent += (target - shown_percent) * 0.18;
+    else
+      shown_percent = target;
+
+    if (shown_percent > 100) shown_percent = 100;
+
+    rounded = Math.Int(shown_percent);
+    if (rounded == last_shown) return;
+    last_shown = rounded;
+
+    fill_width = Math.Int(bar_width * shown_percent / 100);
+    if (fill_width < 1) fill_width = 1;
+    fill_sprite.SetImage(fill_full.Crop(0, 0, fill_width, bar_height));
+
+    percent_sprite.SetImage(percent_images[rounded]);
+    percent_sprite.SetX(
+        Math.Int(percent_center - percent_images[rounded].GetWidth() / 2));
+  }
+
+Plymouth.SetRefreshFunction(on_refresh);
+
+# ------------------------------------------------------------ сообщения системы
+fun on_message(text)
+  {
+    if (!text) return;
+    msg = Image.Text(text, 1, 0.38, 0.50, 0.64, "Open Sans 16");
+    status_sprite.SetImage(msg);
+    status_sprite.SetX(Math.Int(screen_width / 2 - msg.GetWidth() / 2));
+  }
+
+Plymouth.SetMessageFunction(on_message);
+
+fun on_progress_message(text)
+  {
+    on_message(text);
+  }
+
+fun on_root_mounted()
+  {
+  }

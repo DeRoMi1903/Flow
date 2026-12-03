@@ -1,0 +1,11 @@
+# TactOS — описание темы Plymouth.
+# Сам код заставки лежит в tactos.script (ModuleName=script).
+
+[Plymouth Theme]
+Name=TactOS
+Description=TactOS: знак, полоса загрузки и проценты
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/tactos
+ScriptFile=/usr/share/plymouth/themes/tactos/tactos.script

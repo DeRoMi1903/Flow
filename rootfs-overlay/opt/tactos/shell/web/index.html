@@ -792,6 +792,42 @@ function markRunning(k, on=true){
   renderTaskbar();
 }
 
+/* ---------- блокировка экрана ----------
+   Блокируем, только когда это имеет смысл: если у учётки задан пароль или
+   пользователей несколько. Иначе на сенсорной панели получается ловушка:
+   экран заперт, а войти нечем. */
+let hasPassword = false, userCount = 1;
+
+async function refreshUsers(){
+  const r = await api('/api/users');
+  const users = (r && r.users) || [];
+  userCount = users.length;
+  hasPassword = users.some(u => u.has_password);
+}
+
+function lockNow(){
+  const me = (location.pathname || '/') !== '/';
+  if (!hasPassword && userCount < 2){
+    toast('Блокировка', 'Пароль не задан — блокировать нечего. Задайте пароль в Настройках.');
+    return;
+  }
+  location.href = '/lock';
+}
+
+/* бездействие: 10 минут без касаний и клавиш -> экран блокировки */
+let idleTimer = null;
+function resetIdle(){
+  if (idleTimer) clearTimeout(idleTimer);
+  if (!hasPassword && userCount < 2) return;
+  idleTimer = setTimeout(() => {
+    if (document.visibilityState === 'visible') lockNow();
+  }, 10 * 60 * 1000);
+}
+['pointerdown','keydown','wheel','touchstart'].forEach(ev =>
+  window.addEventListener(ev, resetIdle, {passive:true}));
+
+refreshUsers().then(resetIdle);
+
 /* ---------- clock ---------- */
 const MONTHS=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const MONTHS_N=['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
@@ -1031,7 +1067,7 @@ function renderSettings(){
       </div>`;
     b.querySelectorAll('.theme-card').forEach(c=>c.addEventListener('click', ()=>applyTheme(c.dataset.theme)));
     const lk = $('#set-lock');
-    if (lk) lk.addEventListener('click', ()=>{ api('/api/power',{action:'blank'}); toast('Блокировка','Экран погашен — коснитесь, чтобы вернуться'); });
+    if (lk) lk.addEventListener('click', lockNow);
   }
   else if (setTabName==='update'){
     b.innerHTML = `
@@ -1212,21 +1248,11 @@ async function checkUpdates(){
 }
 
 async function runUpdate(){
-  const log = $('#upd-log'); if (!log) return;
+  /* Установка обновлений идёт на отдельном экране: чёрный фон, крупный
+     прогресс-бар и проценты. Пока он открыт, оболочка не мешает. */
   const btn = $('#upd-install'); if (btn) btn.disabled = true;
-  log.style.display='block'; log.textContent='Запуск установки…\n';
   await api('/api/update/start');
-  clearInterval(updTimer);
-  updTimer = setInterval(async ()=>{
-    const s = await api('/api/update/status');
-    log.textContent = s.log || '';
-    log.scrollTop = log.scrollHeight;
-    if (!s.running){
-      clearInterval(updTimer);
-      toast('Обновления', s.ok?'Установлены':'Завершились с ошибкой', !s.ok);
-      checkUpdates();
-    }
-  }, 1500);
+  location.href = '/update';
 }
 
 /* ---------- explorer ---------- */

@@ -1,0 +1,99 @@
+#!/usr/bin/python3
+"""Проверка пароля пользователя через PAM.
+
+Вызывается сервером оболочки (он работает от root) при разблокировке экрана и
+при входе. Используется та же PAM-служба `login`, что и у обычного входа, так
+что пароль проверяется ровно по тем же правилам.
+
+Код возврата: 0 — пароль верный, 1 — неверный, 3 — PAM недоступен.
+"""
+import ctypes
+import ctypes.util
+import sys
+
+PAM_SUCCESS = 0
+PAM_PROMPT_ECHO_OFF = 1
+PAM_PROMPT_ECHO_ON = 2
+
+
+class PamMessage(ctypes.Structure):
+    _fields_ = [("msg_style", ctypes.c_int), ("msg", ctypes.c_char_p)]
+
+
+class PamResponse(ctypes.Structure):
+    _fields_ = [("resp", ctypes.c_char_p), ("resp_retcode", ctypes.c_int)]
+
+
+CONV_FUNC = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int,
+                             ctypes.POINTER(ctypes.POINTER(PamMessage)),
+                             ctypes.POINTER(ctypes.POINTER(PamResponse)),
+                             ctypes.c_void_p)
+
+
+class PamConv(ctypes.Structure):
+    _fields_ = [("conv", CONV_FUNC), ("appdata_ptr", ctypes.c_void_p)]
+
+
+def verify(user, password):
+    libname = ctypes.util.find_library("pam") or "libpam.so.0"
+    try:
+        pam = ctypes.CDLL(libname)
+    except OSError:
+        return 3
+
+    # PAM освобождает (free) и массив ответов, и каждую строку resp, поэтому
+    # и то и другое должно быть выделено через libc.malloc — иначе куча ломается
+    # и проверка пароля «всегда успешна».
+    libc = ctypes.CDLL("libc.so.6")
+    libc.malloc.restype = ctypes.c_void_p
+    libc.malloc.argtypes = [ctypes.c_size_t]
+    libc.strdup.restype = ctypes.c_void_p
+    libc.strdup.argtypes = [ctypes.c_char_p]
+
+    secret = password.encode("utf-8", "replace")
+
+    def conv(n, msg, resp, _data):
+        size = ctypes.sizeof(PamResponse) * n
+        block = libc.malloc(size)
+        if not block:
+            return 4  # PAM_BUF_ERR
+        ctypes.memset(block, 0, size)
+        arr = ctypes.cast(block, ctypes.POINTER(PamResponse))
+        for i in range(n):
+            style = msg[i].contents.msg_style
+            if style in (PAM_PROMPT_ECHO_OFF, PAM_PROMPT_ECHO_ON):
+                arr[i].resp = libc.strdup(secret)
+            else:
+                arr[i].resp = None
+        ctypes.cast(resp, ctypes.POINTER(ctypes.c_void_p))[0] = block
+        return PAM_SUCCESS
+
+    callback = CONV_FUNC(conv)
+    conv_struct = PamConv(callback, None)
+    handle = ctypes.c_void_p()
+
+    rc = pam.pam_start(b"login", user.encode("utf-8"),
+                       ctypes.byref(conv_struct), ctypes.byref(handle))
+    if rc != PAM_SUCCESS:
+        return 3
+
+    try:
+        rc = pam.pam_authenticate(handle, 0)
+    finally:
+        pam.pam_end(handle, rc)
+
+    return 0 if rc == PAM_SUCCESS else 1
+
+
+def main(argv):
+    if len(argv) < 3:
+        print("usage: tactos-pwcheck USER PASSWORD", file=sys.stderr)
+        return 1
+    user, password = argv[1], argv[2]
+    if not user or any(c in user for c in "\n\r:"):
+        return 1
+    return verify(user, password)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

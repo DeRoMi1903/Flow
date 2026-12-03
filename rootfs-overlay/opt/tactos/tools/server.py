@@ -48,7 +48,8 @@ PACKAGES = {
 }
 
 APT_LOCK = threading.Lock()
-UPDATE_STATE = {"running": False, "ok": False, "log": ""}
+UPDATE_STATE = {"running": False, "ok": False, "log": "",
+                "pct": 0, "stage": "", "phase": "idle"}
 INSTALL_STATE = {"running": False, "dev": ""}
 # candidate locations: the live/installed system, then the source tree
 # (.../rootfs-overlay/opt/tactos/tools -> .../rootfs-overlay/usr/local/bin)
@@ -432,12 +433,99 @@ def check_updates():
     }
 
 
-def _download(url, dest, log):
-    """Stream a release asset to disk, reporting progress into the log."""
+# ------------------------------------------------------------------ users
+def list_users():
+    """Human accounts that can log in (uid >= 1000, real shell).
+
+    The lock screen shows one card per account; with a single passwordless
+    account the lock is skipped entirely.
+    """
+    out = []
+    try:
+        with open("/etc/passwd") as f:
+            for line in f:
+                p = line.rstrip("\n").split(":")
+                if len(p) < 7:
+                    continue
+                name, _pw, uid, gid, gecos, home, shell = p[:7]
+                try:
+                    uid = int(uid)
+                except ValueError:
+                    continue
+                if uid < 1000 or uid >= 65000:
+                    continue
+                if shell.endswith(("nologin", "false", "sync")):
+                    continue
+                out.append({"user": name,
+                            "fullname": (gecos or "").split(",")[0] or name,
+                            "home": home,
+                            "has_password": _has_password(name)})
+    except OSError:
+        pass
+    out.sort(key=lambda u: u["user"] != "touch")   # default account first
+    return out
+
+
+def _has_password(name):
+    """True when the account has a usable password (not empty, not locked)."""
+    try:
+        with open("/etc/shadow") as f:
+            for line in f:
+                p = line.rstrip("\n").split(":")
+                if p and p[0] == name:
+                    h = p[1] if len(p) > 1 else ""
+                    return bool(h) and not h.startswith(("!", "*"))
+    except OSError:
+        pass
+    return False
+
+
+def _log_auth(user, ok):
+    """Keep a short trail of unlock attempts next to the other logs."""
+    try:
+        with open("/tmp/tactos-auth.log", "a") as f:
+            f.write("%s %s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                     "OK  " if ok else "FAIL", user))
+    except OSError:
+        pass
+
+
+def verify_password(user, password):
+    """Check a password through PAM, the same way login would.
+
+    Runs as root (the backend service), so pam_unix reads /etc/shadow directly
+    and does not need unix_chkpwd or a tty.
+    """
+    if not user or password is None:
+        return False
+    user = str(user)
+    if not re.match(r"^[a-zA-Z0-9._-]+$", user):
+        return False
+    pw = str(password)
+    # pamtester is not installed; use python3-pam when available, else a tiny
+    # helper that ships with the image.
+    helper = "/usr/local/bin/tactos-pwcheck"
+    if os.path.exists(helper):
+        try:
+            p = subprocess.run([helper, user, pw], capture_output=True,
+                               text=True, timeout=15)
+            return p.returncode == 0
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def _download(url, dest, log, progress=None):
+    """Stream a release asset to disk, reporting progress.
+
+    `progress(pct)` is called with 0..100 so the upgrader screen can draw a
+    real progress bar instead of a spinner that lies.
+    """
     req = urllib.request.Request(url, headers={"User-Agent": "TactOS-updater/1.0"})
     with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done = 0
+        last = -1
         while True:
             block = r.read(256 * 1024)
             if not block:
@@ -445,12 +533,16 @@ def _download(url, dest, log):
             f.write(block)
             done += len(block)
             if total:
-                log("Скачивание %s: %d%%" % (os.path.basename(dest),
-                                             done * 100 // total))
+                pct = done * 100 // total
+                if pct != last:
+                    last = pct
+                    log("Скачивание %s: %d%%" % (os.path.basename(dest), pct))
+                    if progress:
+                        progress(pct)
     return dest
 
 
-def apply_shell_update(asset, log):
+def apply_shell_update(asset, log, stage=None):
     """A new shell ships as a zip/tar of /opt/tactos/shell/web.
 
     Layout expected inside the archive:
@@ -458,11 +550,18 @@ def apply_shell_update(asset, log):
     We unpack into a staging dir, sanity-check it, then swap atomically and
     keep the previous copy for rollback.
     """
+    def report(pct, text):
+        if stage:
+            stage(pct, text)
+
     work = tempfile.mkdtemp(prefix="tactos-upd-")
     archive = os.path.join(work, asset["name"])
     log("Загрузка " + asset["name"] + "…")
-    _download(asset["url"], archive, log)
+    report(5, "Скачивание обновления")
+    _download(asset["url"], archive, log,
+              progress=lambda p: report(5 + p * 45 // 100, "Скачивание обновления"))
 
+    report(52, "Распаковка архива")
     log("Распаковка…")
     if asset["name"].endswith(".zip"):
         subprocess.run(["unzip", "-q", archive, "-d", work], check=True)
@@ -491,6 +590,7 @@ def apply_shell_update(asset, log):
         shutil.rmtree(target, ignore_errors=True)
         os.rename(backup, target)
         raise
+    report(70, "Установка файлов интерфейса")
     log("Новый интерфейс установлен — перезапуск оболочки…")
     return True
 
@@ -504,16 +604,22 @@ def update_worker():
     """
     global _last_update_run
     log_lines = []
-    UPDATE_STATE.update(running=True, ok=False, log="", phase="check")
+    UPDATE_STATE.update(running=True, ok=False, log="", phase="check",
+                        pct=0, stage="Проверка обновлений")
     try:
         def log(msg):
             log_lines.append(msg)
             UPDATE_STATE["log"] = "\n".join(log_lines[-40:])
 
+        def stage(pct, text):
+            UPDATE_STATE["pct"] = int(pct)
+            UPDATE_STATE["stage"] = text
+
         # ---- 1. GitHub check
         log("Проверка обновлений на GitHub (%s)…" % GH_REPO)
         chk = check_updates()
         UPDATE_STATE["check"] = chk
+        stage(3, "Проверка обновлений")
         if not chk.get("ok"):
             log("GitHub недоступен: " + str(chk.get("error")))
         elif chk.get("available"):
@@ -525,7 +631,7 @@ def update_worker():
             if cand:
                 cand.sort(key=lambda a: a["size"])
                 try:
-                    apply_shell_update(cand[0], log)
+                    apply_shell_update(cand[0], log, stage=stage)
                     UPDATE_STATE["shell_updated"] = True
                 except Exception as exc:  # noqa: BLE001
                     log("Не удалось обновить интерфейс: %s" % exc)
@@ -536,17 +642,34 @@ def update_worker():
         with APT_LOCK:
             env = dict(os.environ)
             env["DEBIAN_FRONTEND"] = "noninteractive"
+            stage(74, "Обновление списка пакетов")
             log("\n$ apt-get update")
             rc, out, err = run(["apt-get", "update"], timeout=600, env=env)
             log((out + err).strip()[-1500:])
+            stage(80, "Установка системных обновлений")
             log("\n$ apt-get -y upgrade")
-            rc, out, err = run(["apt-get", "-y", "upgrade",
-                                "-o", "Dpkg::Options::=--force-confnew"],
-                               timeout=2400, env=env)
-            log((out + err).strip()[-4000:])
+            # apt печатает проценты в stdout; вытаскиваем их, чтобы полоса шла
+            proc = subprocess.Popen(["apt-get", "-y", "upgrade",
+                                     "-o", "Dpkg::Options::=--force-confnew"],
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT,
+                                    text=True, bufsize=1, env=env)
+            tail = []
+            for line in proc.stdout:
+                tail.append(line)
+                m = re.search(r"(\d+)%", line)
+                if m:                      # 80..97 % на время apt
+                    p = int(m.group(1))
+                    stage(80 + p * 17 // 100, "Установка системных обновлений")
+            proc.wait()
+            rc = proc.returncode
+            out = "".join(tail)
+            log(out.strip()[-4000:])
             UPDATE_STATE["ok"] = rc == 0
 
-        UPDATE_STATE.update(running=False, phase="done", log="\n".join(log_lines))
+        stage(100, "Готово")
+        UPDATE_STATE.update(running=False, phase="done", pct=100,
+                            log="\n".join(log_lines))
         _last_update_run = time.time()
     except Exception as exc:  # noqa: BLE001
         log_lines.append("Ошибка: " + str(exc))
@@ -594,6 +717,10 @@ class Api(BaseHTTPRequestHandler):
             return self._file(os.path.join(WEB_DIR, "index.html"), "text/html; charset=utf-8")
         if p == "/install":
             return self._file(os.path.join(WEB_DIR, "install.html"), "text/html; charset=utf-8")
+        if p in ("/lock", "/lock.html"):
+            return self._file(os.path.join(WEB_DIR, "lock.html"), "text/html; charset=utf-8")
+        if p in ("/update", "/update.html"):
+            return self._file(os.path.join(WEB_DIR, "update.html"), "text/html; charset=utf-8")
         if p.startswith("/static/"):
             rel = p[len("/static/"):].replace("..", "")
             return self._file(os.path.join(WEB_DIR, rel))
@@ -689,6 +816,9 @@ class Api(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 return self._json({"step": 0, "pct": 0, "text": "", "done": False,
                                    "ok": False, "error": ""})
+        if p == "/api/users":
+            return self._json({"users": list_users()})
+
         if p == "/api/installed":
             return self._json({"installed": os.path.exists("/etc/tactos-installed")})
         if p == "/pick":
@@ -859,6 +989,19 @@ class Api(BaseHTTPRequestHandler):
             if time.time() - _last_update_run < 30 or UPDATE_STATE["running"]:
                 return self._json({"ok": True, "running": UPDATE_STATE["running"]})
             threading.Thread(target=update_worker, daemon=True).start()
+            return self._json({"ok": True})
+
+        if p == "/api/unlock":
+            user = str(body.get("user") or "touch")
+            pw = body.get("password") or ""
+            ok = verify_password(user, pw)
+            _log_auth(user, ok)
+            return self._json({"ok": ok,
+                               "error": "" if ok else "Неверный пароль"})
+
+        if p == "/api/lock":
+            # оболочка просит показать экран блокировки
+            UI_OPEN.append("__lock__")
             return self._json({"ok": True})
 
         if p == "/api/password":

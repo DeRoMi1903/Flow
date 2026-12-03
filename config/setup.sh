@@ -53,13 +53,14 @@ apt-get update -q
 CORE_PKGS=(
   ca-certificates curl wget less nano htop file unzip zip rsync usbutils
   pciutils kmod udev uuid-runtime
-  dbus dbus-x11 polkitd pkexec sudo
+  dbus dbus-x11 polkitd pkexec sudo plymouth plymouth-themes plymouth-label
   locales tzdata console-setup kbd
   network-manager wpasupplicant rfkill iproute2 isc-dhcp-client
   ntfs-3g exfatprogs dosfstools udisks2 gvfs gvfs-backends
   pipewire pipewire-pulse wireplumber pulseaudio-utils alsa-utils
   bluez cups
   xinit xauth xserver-xorg xserver-xorg-core xserver-xorg-input-libinput
+  xserver-xorg-legacy
   xserver-xorg-video-amdgpu xserver-xorg-video-intel xserver-xorg-video-nouveau
   xserver-xorg-video-vesa
   x11-xserver-utils x11-xkb-utils xkb-data
@@ -197,6 +198,59 @@ EOF
 chmod 755 /home/touch/.xinitrc /home/touch/.xsession
 chown touch:touch /home/touch/.xinitrc /home/touch/.xsession
 
+# ---------------------------------------------------------------- plymouth
+# Загрузочная заставка: тёмный экран, логотип TactOS, прогресс-бар с процентами.
+if command -v plymouth-set-default-theme >/dev/null; then
+  plymouth-set-default-theme -R tactos >/dev/null 2>&1 || \
+    plymouth-set-default-theme tactos >/dev/null 2>&1 || true
+  # тема должна попасть в initramfs, иначе первые секунды загрузки — текстовые
+  if [ -f /etc/initramfs-tools/conf.d/tactos-theme.conf ]; then
+    :
+  else
+    mkdir -p /etc/initramfs-tools/conf.d
+    printf 'FRAMEBUFFER=y\n' > /etc/initramfs-tools/conf.d/tactos-splash.conf
+  fi
+  # убрать текстовый мусор с консоли: только заставка, без ядерных сообщений
+  printf 'quiet splash loglevel=3 vt.global_cursor_default=0\n' \
+    > /etc/kernel/cmdline 2>/dev/null || true
+
+  # Plymouth рисует текст через label-freetype, а тот ищет шрифт через
+  # fc-match и /usr/share/fonts/plymouth/. В минимальной системе туда ничего
+  # не установлено — кладём собственные Open Sans, иначе проценты и строка
+  # состояния просто не появятся.
+  if command -v fc-match >/dev/null 2>&1; then
+    mkdir -p /usr/share/fonts/plymouth
+    for f in OpenSans-Regular.ttf OpenSans-Bold.ttf; do
+      src="/usr/share/plymouth/themes/tactos/$f"
+      [ -f "$src" ] && cp -f "$src" "/usr/share/fonts/plymouth/$f"
+    done
+    cp -f /usr/share/plymouth/themes/tactos/OpenSans-Regular.ttf \
+          /usr/share/fonts/Plymouth.ttf 2>/dev/null || true
+    if [ -d /etc/fonts ]; then
+      mkdir -p /etc/fonts/conf.d
+      cat > /etc/fonts/conf.d/99-plymouth-tactos.conf <<'FONTCONF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <alias><family>Sans</family><prefer><family>Open Sans</family></prefer></alias>
+  <alias><family>monospace</family><prefer><family>Open Sans</family></prefer></alias>
+</fontconfig>
+FONTCONF
+    fi
+    fc-cache -f >/dev/null 2>&1 || true
+  fi
+
+  update-initramfs -u >/dev/null 2>&1 || true
+fi
+
+# Allow the unprivileged console user to start X. Without this Xorg refuses:
+# "Only console users are allowed to run the X server".
+mkdir -p /etc/X11
+cat > /etc/X11/Xwrapper.config <<'EOF'
+allowed_users=anybody
+needs_root_rights=auto
+EOF
+
 # touch input defaults
 mkdir -p /etc/X11/xorg.conf.d
 cat > /etc/X11/xorg.conf.d/30-tactos-touch.conf <<'EOF'
@@ -275,20 +329,25 @@ sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet"/' /et
 
 # autologin touch on VT1 (console -> startx -> touch shell)
 mkdir -p /etc/systemd/system/getty@tty1.service.d
+# Auto-login WITHOUT agetty/login.
+# The stock chain (agetty --autologin -> login -f -> PAM) printed
+# "Authentication failure" on the live image and never let the user in.
+# tactos-autologin does the same job (tty ownership, clean env, drop privileges,
+# exec the login shell) and cannot fail on PAM.
 cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'EOF'
 [Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin touch --noclear %I $TERM
 Type=idle
-EOF
-# на остальных VT — обычный логин пользователя touch без пароля (LIVE-система)
-mkdir -p /etc/systemd/system/getty@.service.d
-cat > /etc/systemd/system/getty@.service.d/tactos-nopasswd.conf <<'EOF'
-[Service]
 ExecStart=
-ExecStart=-/sbin/agetty --autologin touch --noclear %I $TERM
+ExecStart=-/usr/local/bin/tactos-autologin touch tty1
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
 EOF
-# live-config оставляет своего пользователя "user" — убираем его автологин
+# tty2 keeps the stock Debian getty as a rescue console: typing a password
+# works (only the -f auto-login path is broken), so the user can always get in.
+systemctl enable getty@tty2.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/getty@tty1.service.d/*user* 2>/dev/null || true
 for d in /run/live/rootfs/home/* ; do :; done 2>/dev/null || true
 

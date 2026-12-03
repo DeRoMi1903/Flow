@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>TactOS — обновление</title>
+<style>
+  /* Экран обновления: чёрный фон, ничего лишнего. Так же, как установщик,
+     это отдельный «мир» — рабочий стол сюда не попадает. */
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0;background:#000;color:#fff;
+    font-family:"Open Sans","Segoe UI",system-ui,-apple-system,sans-serif;
+    -webkit-user-select:none;user-select:none;overflow:hidden}
+
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:0;padding:0 6vw;text-align:center}
+
+  /* логотип-знак, тот же что на заставке */
+  .mark{width:74px;height:74px;margin-bottom:26px;opacity:0;
+    animation:markIn .7s cubic-bezier(.2,.7,.3,1) .15s forwards}
+  @keyframes markIn{from{opacity:0;transform:scale(.86)}to{opacity:1;transform:scale(1)}}
+
+  h1{margin:0 0 10px;font-size:30px;font-weight:600;letter-spacing:-.2px;
+     opacity:0;animation:fade .6s ease .35s forwards}
+  .sub{margin:0;font-size:14.5px;color:#8a9bb0;opacity:0;
+       animation:fade .6s ease .45s forwards}
+  @keyframes fade{to{opacity:1}}
+
+  /* прогресс-бар */
+  .bar-wrap{width:min(620px,80vw);margin-top:46px;opacity:0;
+            animation:fade .6s ease .55s forwards}
+  .track{width:100%;height:6px;border-radius:99px;background:#1c2532;overflow:hidden}
+  .fill{height:100%;width:0%;border-radius:99px;
+    background:linear-gradient(90deg,#0b6fd4,#3abfff);
+    transition:width .45s cubic-bezier(.4,0,.2,1)}
+
+  .row{width:min(620px,80vw);display:flex;justify-content:space-between;
+    align-items:baseline;margin-top:14px;font-size:13.5px;color:#8a9bb0}
+  .pct{font-variant-numeric:tabular-nums;font-weight:600;color:#fff;
+       font-size:14px;min-width:52px;text-align:right}
+
+  /* список последних строк — мелко, чтобы было видно, что процесс живой */
+  .log{margin-top:40px;width:min(620px,80vw);max-height:120px;overflow:hidden;
+    font-size:12px;line-height:1.65;color:#55677d;text-align:left;
+    font-family:ui-monospace,"Cascadia Mono",Menlo,monospace;
+    mask-image:linear-gradient(to bottom,transparent,#000 35%)}
+
+  /* экран «готово» */
+  .done{display:none;flex-direction:column;align-items:center;gap:18px}
+  .done.on{display:flex}
+  .check{width:76px;height:76px;border-radius:50%;background:#12321b;
+    display:grid;place-items:center;color:#6ee07a;font-size:38px}
+  .done h2{margin:0;font-size:26px;font-weight:600}
+  .done p{margin:0;color:#8a9bb0;font-size:14.5px;max-width:520px;line-height:1.6}
+
+  button{margin-top:8px;padding:12px 30px;border:0;border-radius:8px;
+    background:#0b6fd4;color:#fff;font-size:14.5px;font-weight:600;
+    cursor:pointer;font-family:inherit;touch-action:manipulation}
+  button:hover{background:#0d7ce8}
+  button:active{transform:translateY(1px)}
+
+  .fail .fill{background:linear-gradient(90deg,#8f1d13,#c42b1c)}
+  .empty{position:fixed;inset:0;display:none;background:#000;z-index:9;
+    place-items:center;padding:0 8vw;text-align:center;flex-direction:column;gap:16px}
+  .empty.on{display:flex}
+  .empty h2{margin:0;font-size:26px;color:#fff}
+  .empty p{margin:0;color:#8a9bb0;font-size:14.5px;line-height:1.6;max-width:560px}
+  .empty code{background:#131a24;padding:2px 7px;border-radius:5px;color:#9fc7ea;
+    font-size:13px}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+  <g id="markShape">
+    <rect x="6"  y="4"  width="20" height="52" rx="9" fill="#1c8fe0"/>
+    <rect x="42" y="4"  width="20" height="34" rx="9" fill="#3abfff"/>
+    <rect x="6"  y="4"  width="56" height="20" rx="9" fill="#2aa3e8"/>
+  </g>
+</defs></svg>
+
+<div class="wrap" id="main">
+  <svg class="mark" viewBox="0 0 68 60" aria-hidden="true">
+    <use href="#markShape"/>
+  </svg>
+
+  <div id="progress-view">
+    <h1>Установка обновлений</h1>
+    <p class="sub" id="stage">Проверка обновлений…</p>
+
+    <div class="bar-wrap">
+      <div class="track"><div class="fill" id="fill"></div></div>
+    </div>
+    <div class="row">
+      <span id="stage2">Подготовка</span>
+      <span class="pct" id="pct">0 %</span>
+    </div>
+
+    <div class="log" id="log"></div>
+  </div>
+
+  <div class="done" id="done-view">
+    <div class="check">
+      <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 6 9 17l-5-5"/>
+      </svg>
+    </div>
+    <h2 id="done-title">Обновления установлены</h2>
+    <p id="done-text">Система обновилась. Можно продолжать работу — изменения
+      применятся при следующем запуске.</p>
+    <button id="done-btn">Продолжить</button>
+  </div>
+</div>
+
+<div class="empty" id="fail-view">
+  <h2>Не удалось установить обновления</h2>
+  <p id="fail-text"></p>
+  <button id="fail-btn">Вернуться</button>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let lastPct = -1, timer = null, started = Date.now();
+
+async function api(path, body){
+  try{
+    const r = await fetch(path, body ? {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(body)
+    } : {});
+    return await r.json();
+  }catch(e){ return null; }
+}
+
+function paint(s){
+  const pct = Math.max(0, Math.min(100, s.pct || 0));
+  $('#fill').style.width = pct + '%';
+  $('#pct').textContent = pct + ' %';
+  if (s.stage && s.stage !== $('#stage2').textContent){
+    $('#stage2').textContent = s.stage;
+    $('#stage').textContent = s.stage;
+  }
+  if (s.log){
+    const lines = s.log.trim().split('\n').slice(-6);
+    $('#log').textContent = lines.join('\n');
+  }
+  if (s.ok === false && s.phase === 'done'){
+    document.querySelector('.track').parentElement.classList.add('fail');
+  }
+}
+
+function done(ok){
+  clearInterval(timer);
+  if (ok){
+    $('#progress-view').style.display = 'none';
+    $('#done-view').classList.add('on');
+    $('#fill').style.width = '100%';
+  } else {
+    const s = window.__last || {};
+    $('#fail-text').textContent = (s.stage ? s.stage + '. ' : '') +
+      'Подробности в журнале обновления. Система осталась в прежнем состоянии.';
+    $('#fail-view').classList.add('on');
+  }
+}
+
+async function poll(){
+  const s = await api('/api/update/status');
+  if (!s) return;
+  window.__last = s;
+  paint(s);
+  if (!s.running && s.phase === 'done') done(!!s.ok);
+}
+
+function start(){
+  timer = setInterval(poll, 700);
+  poll();
+}
+
+/* Кнопки: «Продолжить» возвращает в оболочку, «Вернуться» — тоже. */
+$('#done-btn').onclick = () => api('/api/ui/open', {window:'__close_update__'})
+  .then(() => { location.href = '/'; });
+$('#fail-btn').onclick = () => { location.href = '/'; };
+
+/* Если сюда попали без запущенного обновления — сразу уводим в оболочку,
+   чтобы не показывать пустой экран с нулём процентов. */
+(async function boot(){
+  const s = await api('/api/update/status');
+  if (!s){ start(); return; }
+  window.__last = s;
+  paint(s);
+  if (!s.running && s.phase !== 'done'){
+    /* обновление не идёт и не заканчивалось — запускаем */
+    await api('/api/update/start', {});
+  }
+  start();
+})();
+</script>
+</body>
+</html>
