@@ -195,7 +195,8 @@ button.ghost{background:transparent}
     <div class="fields">
       <div class="field" id="f-name">
         <label for="user-name">Имя пользователя</label>
-        <input id="user-name" autocomplete="off" spellcheck="false" value="touch">
+        <input id="user-name" autocomplete="off" spellcheck="false"
+               placeholder="например, alex">
         <div class="hint">Только латиница, цифры и «_», от 2 до 32 символов.</div>
         <div class="errmsg">Недопустимое имя пользователя.</div>
       </div>
@@ -351,7 +352,7 @@ const S = {
   lang: 'ru',
   kbd: 'ru',
   license: false,
-  user: 'touch',
+  user: '',
   pass: '',
   host: 'tactos',
   disk: null,
