@@ -302,7 +302,31 @@ mkdir -p /etc/systemd/system/getty@tty1.service.d
 # "Authentication failure" on the live image and never let the user in.
 # tactos-autologin does the same job (tty ownership, clean env, drop privileges,
 # exec the login shell) and cannot fail on PAM.
-cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'EOF'
+# Сам drop-in создаётся ниже, в блоке «защита от чужого автовхода»:
+# там же объяснено, почему это должен быть именно /etc, а не /run.
+# tty2 keeps the stock Debian getty as a rescue console: typing a password
+# works (only the -f auto-login path is broken), so the user can always get in.
+systemctl enable getty@tty2.service >/dev/null 2>&1 || true
+
+# --- защита от чужого автовхода ---------------------------------------------
+# live-config приносит собственный systemd-генератор, который пишет
+# /run/systemd/generator/getty@tty1.service.d/live-config_autologin.conf
+# с --autologin user. Этот каталог в /run и перекрывает наш autologin.conf
+# из /etc: getty запускал agetty с несуществующей учёткой user, и на экране
+# появлялось «tactos login: user (automatic login) / Authentication failure».
+# Генератор не смотрит live-config.nocomponents, а имя по умолчанию берёт
+# из /etc/live/config.conf — поэтому пишем туда правильное.
+mkdir -p /etc/live/config.conf.d
+cat > /etc/live/config.conf.d/tactos.conf <<'EOF'
+# TactOS: автовход делает tactos-autologin (см. getty@tty1), а не live-config.
+LIVE_USERNAME="touch"
+LIVE_HOSTNAME="tactos"
+EOF
+
+# Юнит-маска: даже если генератор что-то создаст в /run, наш drop-in
+# побеждает, потому что /etc/systemd/system имеет приоритет над /run/generator.
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/zz-tactos-autologin.conf <<'EOF'
 [Service]
 Type=idle
 ExecStart=
@@ -313,10 +337,13 @@ TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
 EOF
-# tty2 keeps the stock Debian getty as a rescue console: typing a password
-# works (only the -f auto-login path is broken), so the user can always get in.
-systemctl enable getty@tty2.service >/dev/null 2>&1 || true
-rm -f /etc/systemd/system/getty@tty1.service.d/*user* 2>/dev/null || true
+
+# На всякий случай убираем генератор live-config из образа совсем:
+# автовход у нас свой, а лишний генератор — источник таких сюрпризов.
+if [ -e /usr/lib/systemd/system-generators/live-config-getty-generator ]; then
+    mv /usr/lib/systemd/system-generators/live-config-getty-generator \
+       /usr/lib/systemd/system-generators/live-config-getty-generator.disabled
+fi
 for d in /run/live/rootfs/home/* ; do :; done 2>/dev/null || true
 
 systemctl enable NetworkManager >/dev/null 2>&1 || true
