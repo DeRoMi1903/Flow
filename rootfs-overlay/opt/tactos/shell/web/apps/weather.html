@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Погода</title>
+<style>
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{height:100%; margin:0; overflow:auto}
+  body{font-family:"Open Sans","Segoe UI",system-ui,sans-serif; color:#fff;
+    background:linear-gradient(160deg,#0b2a52 0%,#134074 45%,#2a5a8f 100%);
+    min-height:100%}
+
+  .wrap{padding:22px 24px 28px; max-width:760px; margin:0 auto}
+
+  .top{display:flex; align-items:flex-start; gap:16px}
+  .city{font-size:15px; opacity:.8; letter-spacing:.2px}
+  .now{display:flex; align-items:center; gap:18px; margin-top:6px}
+  .now .t{font-size:64px; font-weight:200; letter-spacing:-4px; line-height:1}
+  .now .t sup{font-size:26px; font-weight:300; vertical-align:top; margin-left:2px}
+  .now .icon{font-size:46px; line-height:1}
+  .desc{font-size:14px; opacity:.85; margin-top:4px}
+
+  .facts{display:flex; gap:22px; margin-top:18px; flex-wrap:wrap}
+  .fact{background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.12);
+    border-radius:12px; padding:10px 16px; backdrop-filter:blur(8px); min-width:104px}
+  .fact .k{font-size:10.5px; text-transform:uppercase; letter-spacing:.9px; opacity:.65}
+  .fact .v{font-size:18px; font-weight:600; margin-top:3px; font-variant-numeric:tabular-nums}
+
+  h3{font-size:11px; text-transform:uppercase; letter-spacing:1.1px; opacity:.6;
+    margin:26px 0 10px; font-weight:600}
+
+  .days{display:grid; grid-template-columns:repeat(auto-fit,minmax(96px,1fr)); gap:9px}
+  .day{background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.11);
+    border-radius:12px; padding:12px 10px; text-align:center; backdrop-filter:blur(8px)}
+  .day.today{background:rgba(255,255,255,.19); border-color:rgba(255,255,255,.3)}
+  .day .dn{font-size:11.5px; opacity:.75}
+  .day .di{font-size:26px; margin:7px 0 5px; line-height:1}
+  .day .dt{font-size:13.5px; font-weight:600}
+  .day .dt span{opacity:.6; font-weight:400}
+
+  .off{background:rgba(0,0,0,.28); border:1px solid rgba(255,255,255,.16);
+    border-radius:12px; padding:16px 18px; font-size:13.5px; line-height:1.7;
+    margin-top:16px}
+  .off b{display:block; margin-bottom:4px; font-size:14.5px}
+
+  .src{margin-top:22px; font-size:10.5px; opacity:.42}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="city" id="city">Загрузка…</div>
+      <div class="now">
+        <div class="t" id="temp">—<sup>°</sup></div>
+        <div class="icon" id="icon">⛅</div>
+      </div>
+      <div class="desc" id="desc"></div>
+    </div>
+  </div>
+
+  <div class="facts">
+    <div class="fact"><div class="k">Ощущается</div><div class="v" id="feels">—</div></div>
+    <div class="fact"><div class="k">Влажность</div><div class="v" id="hum">—</div></div>
+    <div class="fact"><div class="k">Ветер</div><div class="v" id="wind">—</div></div>
+    <div class="fact"><div class="k">Осадки</div><div class="v" id="prec">—</div></div>
+  </div>
+
+  <h3>Прогноз на 4 дня</h3>
+  <div class="days" id="days"></div>
+
+  <div class="off" id="off" style="display:none">
+    <b>Нет связи</b>
+    Погода приходит из интернета. Проверьте подключение — остальные
+    приложения TactOS работают и без сети.
+  </div>
+
+  <div class="src">Данные: open-meteo.com · обновление раз в 15 минут</div>
+</div>
+
+<script>
+/* ══════════════════ Погода ══════════════════
+   open-meteo отдаёт WMO-коды; переводим их в иконки и слова. */
+
+const $ = s => document.querySelector(s);
+
+const WMO = {
+  0:['Ясно','☀️'], 1:['Малооблачно','🌤'], 2:['Переменная облачность','⛅'], 3:['Пасмурно','☁️'],
+  45:['Туман','🌫'], 48:['Изморозь','🌫'],
+  51:['Морось','🌦'], 53:['Морось','🌦'], 55:['Сильная морось','🌦'],
+  56:['Ледяная морось','🌧'], 57:['Ледяная морось','🌧'],
+  61:['Небольшой дождь','🌦'], 63:['Дождь','🌧'], 65:['Сильный дождь','🌧'],
+  66:['Ледяной дождь','🌧'], 67:['Ледяной дождь','🌧'],
+  71:['Небольшой снег','🌨'], 73:['Снег','🌨'], 75:['Сильный снег','❄️'], 77:['Снежная крупа','🌨'],
+  80:['Ливень','🌦'], 81:['Ливень','🌧'], 82:['Сильный ливень','⛈'],
+  85:['Снегопад','🌨'], 86:['Сильный снегопад','❄️'],
+  95:['Гроза','⛈'], 96:['Гроза с градом','⛈'], 99:['Сильная гроза','⛈'],
+};
+const wmo = c => WMO[c] || ['—','🌡'];
+
+const DAYS = ['вс','пн','вт','ср','чт','пт','сб'];
+
+async function load(){
+  try{
+    const r = await fetch('/api/weather', {cache:'no-store'});
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'offline');
+
+    const cur = j.data.current;
+    const day = j.data.daily;
+    const [desc, icon] = wmo(cur.weather_code);
+
+    $('#city').textContent = (j.city || 'Москва') + (j.stale ? ' · данные устарели' : '');
+    $('#temp').innerHTML = Math.round(cur.temperature_2m) + '<sup>°</sup>';
+    $('#icon').textContent = cur.is_day ? icon : (cur.weather_code === 0 ? '🌙' : icon);
+    $('#desc').textContent = desc;
+    $('#feels').textContent = Math.round(cur.apparent_temperature) + '°';
+    $('#hum').textContent = cur.relative_humidity_2m + '%';
+    $('#wind').textContent = Math.round(cur.wind_speed_10m) + ' км/ч';
+    $('#prec').textContent = cur.precipitation > 0 ? cur.precipitation + ' мм' : 'нет';
+
+    $('#days').innerHTML = day.time.map((d, i) => {
+      const dt = new Date(d + 'T12:00:00');
+      const [, ic] = wmo(day.weather_code[i]);
+      const nm = i === 0 ? 'Сегодня' : DAYS[dt.getDay()];
+      return '<div class="day' + (i === 0 ? ' today' : '') + '">' +
+        '<div class="dn">' + nm + '</div>' +
+        '<div class="di">' + ic + '</div>' +
+        '<div class="dt">' + Math.round(day.temperature_2m_max[i]) + '° ' +
+        '<span>' + Math.round(day.temperature_2m_min[i]) + '°</span></div></div>';
+    }).join('');
+
+    $('#off').style.display = 'none';
+  }catch(e){
+    $('#city').textContent = 'Погода';
+    $('#off').style.display = 'block';
+  }
+}
+
+load();
+setInterval(load, 15 * 60 * 1000);
+</script>
+</body>
+</html>

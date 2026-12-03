@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Монитор системы</title>
+<style>
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{height:100%; margin:0; overflow:auto; background:#0f141c; color:#e8eef7;
+    font-family:"Open Sans","Segoe UI",system-ui,sans-serif}
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-thumb{background:#2b3648; border-radius:5px}
+
+  .wrap{padding:18px 20px 24px}
+  .head{display:flex; align-items:baseline; gap:12px; margin-bottom:16px; flex-wrap:wrap}
+  .head h1{margin:0; font-size:19px; letter-spacing:-.3px}
+  .head .host{font-size:12px; color:#7d8fa8}
+  .head .live{margin-left:auto; font-size:11px; color:#4ade80; display:flex;
+    align-items:center; gap:6px}
+  .head .live i{width:7px; height:7px; border-radius:50%; background:#4ade80;
+    animation:pulse 1.8s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+
+  .grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px}
+  .card{background:#161d28; border:1px solid rgba(255,255,255,.06); border-radius:11px;
+    padding:14px 16px}
+  .card .lbl{font-size:10.5px; text-transform:uppercase; letter-spacing:.9px;
+    color:#7d8fa8; margin-bottom:9px}
+  .card .big{font-size:28px; font-weight:700; letter-spacing:-1px; line-height:1;
+    font-variant-numeric:tabular-nums}
+  .card .big span{font-size:13px; font-weight:500; color:#7d8fa8; margin-left:3px}
+  .card .sub{font-size:11.5px; color:#7d8fa8; margin-top:7px}
+
+  .bar{height:6px; border-radius:4px; background:#232d3d; overflow:hidden; margin-top:11px}
+  .bar i{display:block; height:100%; border-radius:4px; transition:width .45s ease}
+
+  /* график CPU */
+  .graph-card{grid-column:1/-1; padding-bottom:10px}
+  .graph-card .top{display:flex; align-items:baseline; justify-content:space-between;
+    margin-bottom:10px}
+  .graph-card .top b{font-size:15px}
+  canvas#cpu-canvas{width:100%; height:96px; display:block}
+
+  .procs{grid-column:1/-1}
+  table{width:100%; border-collapse:collapse; font-size:12.5px}
+  td{padding:7px 4px; border-bottom:1px solid rgba(255,255,255,.045)}
+  tr:last-child td{border-bottom:0}
+  td.nm{font-family:ui-monospace,"Cascadia Mono",monospace; color:#cfe0f5}
+  td.r{text-align:right; color:#8fa3bd; font-variant-numeric:tabular-nums; white-space:nowrap}
+  td.r b{color:#e8eef7; font-weight:600}
+
+  .offline{background:#3d2a12; border:1px solid #6b4a1f; color:#fbbf24;
+    padding:11px 14px; border-radius:9px; font-size:12.5px; margin-bottom:14px}
+  .offline.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>Монитор системы</h1>
+    <div class="host" id="host">—</div>
+    <div class="live"><i></i> онлайн</div>
+  </div>
+
+  <div class="offline hide" id="off">Сервер не отвечает — показаны последние известные данные.</div>
+
+  <div class="grid">
+    <div class="card graph-card">
+      <div class="top"><b>Процессор</b><span id="cpu-pct" style="color:#1d8cf8;font-weight:700">—</span></div>
+      <canvas id="cpu-canvas" width="800" height="96"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Память</div>
+      <div class="big" id="ram-pct">—<span>%</span></div>
+      <div class="bar"><i id="ram-bar" style="width:0;background:linear-gradient(90deg,#1d8cf8,#38bdf8)"></i></div>
+      <div class="sub" id="ram-sub">—</div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Диск</div>
+      <div class="big" id="disk-pct">—<span>%</span></div>
+      <div class="bar"><i id="disk-bar" style="width:0;background:linear-gradient(90deg,#a855f7,#ec4899)"></i></div>
+      <div class="sub" id="disk-sub">—</div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Температура</div>
+      <div class="big" id="temp">—<span>°C</span></div>
+      <div class="sub" id="temp-sub">датчик недоступен</div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">В работе</div>
+      <div class="big" id="uptime">—</div>
+      <div class="sub" id="load">—</div>
+    </div>
+
+    <div class="card procs">
+      <div class="lbl">Самые активные процессы</div>
+      <table id="proc-table"><tbody></tbody></table>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ══════════════════ Монитор системы ══════════════════
+   Данные с /api/system (читает /proc). Опрос каждые 2 с, график CPU за минуту. */
+
+const $ = s => document.querySelector(s);
+const cpuHistory = [];
+const MAXPTS = 30;
+
+const canvas = document.getElementById('cpu-canvas');
+const cx = canvas.getContext('2d');
+
+function fit(){
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const r = canvas.getBoundingClientRect();
+  canvas.width = Math.round(r.width * dpr);
+  canvas.height = Math.round(r.height * dpr);
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', fit);
+
+function drawGraph(){
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  cx.clearRect(0, 0, w, h);
+
+  // сетка
+  cx.strokeStyle = 'rgba(255,255,255,.05)';
+  cx.lineWidth = 1;
+  for (let i = 1; i < 4; i++){
+    const y = (h / 4) * i;
+    cx.beginPath(); cx.moveTo(0, y); cx.lineTo(w, y); cx.stroke();
+  }
+
+  if (cpuHistory.length < 2) return;
+  const step = w / (MAXPTS - 1);
+
+  // заливка
+  const grd = cx.createLinearGradient(0, 0, 0, h);
+  grd.addColorStop(0, 'rgba(29,140,248,.42)');
+  grd.addColorStop(1, 'rgba(29,140,248,0)');
+  cx.beginPath();
+  cx.moveTo(0, h);
+  cpuHistory.forEach((v, i) => cx.lineTo(i * step, h - (v / 100) * h));
+  cx.lineTo((cpuHistory.length - 1) * step, h);
+  cx.closePath();
+  cx.fillStyle = grd;
+  cx.fill();
+
+  // линия
+  cx.beginPath();
+  cpuHistory.forEach((v, i) => {
+    const x = i * step, y = h - (v / 100) * h;
+    if (i === 0) cx.moveTo(x, y); else cx.lineTo(x, y);
+  });
+  cx.strokeStyle = '#38bdf8';
+  cx.lineWidth = 2;
+  cx.lineJoin = 'round';
+  cx.stroke();
+
+  // точка на конце
+  const last = cpuHistory[cpuHistory.length - 1];
+  const lx = (cpuHistory.length - 1) * step;
+  const ly = h - (last / 100) * h;
+  cx.beginPath(); cx.arc(lx, ly, 3.4, 0, 7);
+  cx.fillStyle = '#7dd3fc'; cx.fill();
+}
+
+function fmtUptime(s){
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  if (d) return d + ' д ' + h + ' ч';
+  if (h) return h + ' ч ' + m + ' мин';
+  return m + ' мин';
+}
+
+function render(d){
+  $('#host').textContent = d.host + ' · ' + d.cores + ' ядр.';
+  $('#off').classList.toggle('hide', !!d.ok);
+
+  // CPU
+  $('#cpu-pct').textContent = d.cpu + ' %';
+  cpuHistory.push(d.cpu);
+  if (cpuHistory.length > MAXPTS) cpuHistory.shift();
+  drawGraph();
+
+  // RAM
+  $('#ram-pct').innerHTML = d.ram_pct + '<span>%</span>';
+  $('#ram-bar').style.width = d.ram_pct + '%';
+  $('#ram-sub').textContent = d.ram_used + ' из ' + d.ram_total + ' МБ занято';
+
+  // диск
+  $('#disk-pct').innerHTML = d.disk_pct + '<span>%</span>';
+  $('#disk-bar').style.width = d.disk_pct + '%';
+  // сервер отдаёт мегабайты — переводим в удобные единицы
+  const free = d.disk_free >= 1024 ? (d.disk_free / 1024).toFixed(1) + ' ГБ'
+                                   : d.disk_free + ' МБ';
+  const tot = d.disk_total >= 1024 ? (d.disk_total / 1024).toFixed(0) + ' ГБ'
+                                   : d.disk_total + ' МБ';
+  $('#disk-sub').textContent = free + ' свободно из ' + tot;
+
+  // температура
+  if (d.temp !== undefined){
+    $('#temp').innerHTML = d.temp + '<span>°C</span>';
+    $('#temp-sub').textContent = d.temp > 75 ? 'высокая — проверьте охлаждение'
+      : d.temp > 60 ? 'тёплый корпус' : 'в норме';
+  } else {
+    $('#temp').innerHTML = '—<span>°C</span>';
+    $('#temp-sub').textContent = 'датчик недоступен';
+  }
+
+  // uptime
+  $('#uptime').textContent = fmtUptime(d.uptime);
+  $('#load').textContent = 'средняя нагрузка ' + d.load + ' · процессов ' + d.proc_count;
+
+  // процессы
+  const tb = $('#proc-table tbody');
+  tb.innerHTML = (d.procs || []).map(p =>
+    '<tr><td class="nm">' + p.name + '</td>' +
+    '<td class="r">PID ' + p.pid + '</td>' +
+    '<td class="r"><b>' + p.ram + '</b> МБ</td></tr>').join('') ||
+    '<tr><td colspan="3" style="color:#7d8fa8">нет данных</td></tr>';
+}
+
+async function poll(){
+  try{
+    const r = await fetch('/api/system', {cache:'no-store'});
+    const d = await r.json();
+    render(d);
+  }catch(e){
+    $('#off').classList.remove('hide');
+  }
+  setTimeout(poll, 2000);
+}
+
+fit();
+poll();
+</script>
+</body>
+</html>

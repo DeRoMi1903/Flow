@@ -42,6 +42,15 @@ EXCLUDES = [
     "/live/*", "/lib/live/*", "/cdrom/*", "/media/*", "/mnt/*",
     "/etc/mtab", "/etc/fstab", "/swapfile",
     "/home/touch/.cache/*", "/lost+found",
+    # Критично: /mnt/* не исключает сам каталог /mnt/tactos, и rsync начинал
+    # копировать образ в точку назначения внутри себя же — обрыв на ~58 %
+    # с «Broken pipe». Исключаем точку монтирования целиком и все
+    # служебные каталоги, которые в неё монтируются.
+    "/mnt/tactos", "/mnt/tactos/**",
+    "/boot/efi/*", "/dev/pts/*", "/dev/shm/*",
+    "/var/cache/apt/archives/*.deb",
+    "/var/lib/apt/lists/*",
+    "/root/.cache/*",
 ]
 
 
@@ -206,7 +215,7 @@ def format_parts(esp, root):
 
 
 # ------------------------------------------------------------------- copy
-def rsync_system(root):
+def rsync_system(root, disk=""):
     log("Копирование системы на диск (займёт 5–15 минут)…", pct=20, step=4)
     os.makedirs("/mnt/tactos", exist_ok=True)
     if run_root(["mount", root, "/mnt/tactos"]).returncode != 0:
@@ -245,6 +254,10 @@ def rsync_system(root):
     cmd = ["rsync", "-aHAX", "--info=progress2", "--no-inc-recursive"]
     for e in EXCLUDES:
         cmd += ["--exclude", e]
+    # Никогда не копировать сам диск назначения, будь то устройство или файл:
+    # rsync в таком случае читает то, что сам же пишет, и рвёт соединение.
+    if disk and os.path.exists(disk):
+        cmd += ["--exclude", disk]
     cmd += ["/", "/mnt/tactos/"]
 
     # rsync messages and --info=progress2 both come out on this pipe, but rsync
@@ -278,8 +291,23 @@ def rsync_system(root):
     # 0 = ok, 24 = "some files vanished" (live system churn) - both fine.
     # 23 = partial transfer: fatal, otherwise the disk gets an incomplete system.
     if rc not in (0, 24):
-        fail("Копирование прервано (rsync код %s). "
-             "Проверьте свободное место на диске и журнал /tmp/tactos-install.out" % rc)
+        # rsync code 10 = "error in socket IO". В подавляющем большинстве
+        # случаев это переполненный диск: rsync пишет через сокет в foreach,
+        # упирается в ENOSPC и рвёт соединение. Проверяем и говорим прямо,
+        # чем это лечится, вместо «проверьте журнал».
+        du = run(["df", "-h", root])
+        free = ""
+        for line in (du.stdout or "").splitlines()[1:2]:
+            parts = line.split()
+            if len(parts) >= 4:
+                free = parts[3]
+        if rc == 10 or rc == 11:
+            fail("Копирование прервано: на диске не хватило места "
+                 "(свободно %s, нужно около 6 ГБ плюс запас). "
+                 "Установщику нужен диск от 12 ГБ; если диск больше — "
+                 "проверьте, не осталось ли старых разделов." % (free or "?"))
+        fail("Копирование прервано (rsync код %s, свободно %s). "
+             "Полный журнал: /tmp/tactos-install.out" % (rc, free or "?"))
     log("Копирование завершено", pct=85, step=4)
 
 
@@ -612,7 +640,7 @@ def main():
 
     esp, root = partition(disk)
     format_parts(esp, root)
-    rsync_system(root)
+    rsync_system(root, disk)
     make_fstab(esp, root)
     install_grub(esp, root, disk)
     mark_installed(esp, ACCOUNT)

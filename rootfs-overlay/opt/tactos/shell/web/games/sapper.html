@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>TactOS — Сапёр</title>
+<style>
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none}
+  html,body{height:100%; margin:0; overflow:hidden; background:#12161d; color:#e8eef7;
+    font-family:"Open Sans","Segoe UI",system-ui,sans-serif}
+
+  .app{height:100%; display:flex; flex-direction:column}
+
+  .top{display:flex; align-items:center; gap:14px; padding:12px 16px;
+    background:#181e27; border-bottom:1px solid rgba(255,255,255,.07); flex:0 0 auto;
+    flex-wrap:wrap}
+  .lvl{display:flex; gap:6px}
+  .lvl button{padding:7px 14px; border-radius:7px; border:1px solid rgba(255,255,255,.12);
+    background:transparent; color:#b9c8db; font-size:12.5px; font-family:inherit;
+    cursor:pointer}
+  .lvl button.on{background:#1d8cf8; border-color:transparent; color:#fff; font-weight:600}
+  .lvl button:hover:not(.on){background:rgba(255,255,255,.07)}
+
+  .stats{margin-left:auto; display:flex; gap:18px; align-items:center}
+  .stat{text-align:center}
+  .stat .n{font-size:19px; font-weight:700; letter-spacing:-.5px;
+    font-variant-numeric:tabular-nums}
+  .stat .l{font-size:10px; text-transform:uppercase; letter-spacing:.8px; color:#7d8fa8}
+  .stat.mines .n{color:#ff8f7a}
+
+  .flagbtn{padding:8px 14px; border-radius:8px; border:1px solid rgba(255,255,255,.14);
+    background:transparent; color:#c8d6e8; font-size:13px; font-family:inherit;
+    cursor:pointer; display:flex; align-items:center; gap:7px}
+  .flagbtn.on{background:#e0342f; border-color:transparent; color:#fff}
+  .flagbtn:hover:not(.on){background:rgba(255,255,255,.07)}
+
+  .area{flex:1 1 auto; display:grid; place-items:center; overflow:auto; padding:14px;
+    position:relative}
+
+  .field{display:grid; gap:2px; background:#0b0f16; padding:8px; border-radius:10px;
+    box-shadow:0 12px 40px rgba(0,0,0,.5)}
+  .c{width:var(--cs); height:var(--cs); border-radius:4px; display:grid; place-items:center;
+    font-size:calc(var(--cs) * .55); font-weight:700; cursor:pointer;
+    background:#2a3648; transition:background .09s, transform .06s;
+    font-variant-numeric:tabular-nums; line-height:1}
+  .c:hover{background:#354459}
+  .c.open{background:#161d28; cursor:default; box-shadow:inset 0 0 0 1px rgba(255,255,255,.03)}
+  .c.open:hover{background:#161d28}
+  .c.flag{background:#2a3648}
+  .c.mine{background:#3d1414}
+  .c.boom{background:#e0342f}
+  .c:active:not(.open){transform:scale(.94)}
+
+  .n1{color:#5aa9ff} .n2{color:#4ade80} .n3{color:#f87171} .n4{color:#c084fc}
+  .n5{color:#fb923c} .n6{color:#22d3ee} .n7{color:#e5e7eb} .n8{color:#9ca3af}
+
+  .over{position:absolute; inset:0; display:none; flex-direction:column; align-items:center;
+    justify-content:center; gap:14px; background:rgba(11,15,22,.94); text-align:center;
+    padding:20px; z-index:5}
+  .over.on{display:flex}
+  .over .em{font-size:46px}
+  .over h2{margin:0; font-size:24px}
+  .over p{margin:0; color:#93a6c0; font-size:13.5px}
+  .over button{height:42px; padding:0 26px; border:0; border-radius:9px; background:#1d8cf8;
+    color:#fff; font-size:14px; font-weight:600; font-family:inherit; cursor:pointer;
+    margin-top:4px}
+
+  .hint{position:absolute; bottom:8px; left:0; right:0; text-align:center;
+    font-size:11px; color:#5d6f84; pointer-events:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <div class="lvl" id="lvl">
+      <button data-l="0">Новичок 9×9</button>
+      <button data-l="1" class="on">Любитель 16×16</button>
+      <button data-l="2">Профи 16×30</button>
+    </div>
+    <button class="flagbtn" id="flagmode" title="Режим флажка (для панели)">
+      <span id="fm-ico">⚑</span> Флажок
+    </button>
+    <div class="stats">
+      <div class="stat mines"><div class="n" id="mines">40</div><div class="l">мин</div></div>
+      <div class="stat"><div class="n" id="time">0</div><div class="l">сек</div></div>
+      <div class="stat"><div class="n" id="best">—</div><div class="l">рекорд</div></div>
+    </div>
+  </div>
+
+  <div class="area">
+    <div class="field" id="field"></div>
+    <div class="over" id="over">
+      <div class="em" id="ov-em">💥</div>
+      <h2 id="ov-t">Взрыв</h2>
+      <p id="ov-p">Попробуйте ещё раз</p>
+      <button id="ov-b">Новая игра</button>
+    </div>
+    <div class="hint">Короткое касание — открыть · долгое — флажок · правая кнопка — флажок</div>
+  </div>
+</div>
+
+<script>
+/* ═════════════════════════════ Сапёр ═════════════════════════════
+   Три уровня, первый ход всегда безопасный, флажки, открытие соседей
+   одним касанием на цифре, таймер, рекорды по уровням. */
+
+const LEVELS = [
+  { c:9,  r:9,  m:10,  name:'Новичок' },
+  { c:16, r:16, m:40,  name:'Любитель' },
+  { c:16, r:30, m:99,  name:'Профи' },
+];
+
+let lvl = 1;
+let COLS = 9, ROWS = 9, MINES = 10;
+let cells = [], opened = 0, flags = 0;
+let started = false, dead = false, won = false;
+let t0 = 0, timer = null, flagMode = false;
+
+const $ = s => document.querySelector(s);
+const field = $('#field');
+
+function bestKey(){ return 'sapper-best-' + lvl; }
+
+function loadBest(){
+  const b = localStorage.getItem(bestKey());
+  $('#best').textContent = b ? b + ' с' : '—';
+}
+
+function setup(){
+  const L = LEVELS[lvl];
+  COLS = L.c; ROWS = L.r; MINES = L.m;
+  opened = 0; flags = 0; started = false; dead = false; won = false;
+  clearInterval(timer); timer = null;
+  $('#time').textContent = '0';
+  $('#mines').textContent = MINES - flags;
+  $('#over').classList.remove('on');
+
+  // размер клетки — подгоняем под окно
+  const availW = window.innerWidth - 60;
+  const availH = window.innerHeight - 160;
+  const cs = Math.max(20, Math.min(34, Math.floor(Math.min(availW / COLS, availH / ROWS))));
+  field.style.setProperty('--cs', cs + 'px');
+  field.style.gridTemplateColumns = `repeat(${COLS}, ${cs}px)`;
+
+  cells = [];
+  for (let i = 0; i < COLS * ROWS; i++){
+    cells.push({ mine:false, open:false, flag:false, n:0 });
+  }
+
+  field.innerHTML = '';
+  cells.forEach((c, i) => {
+    const d = document.createElement('div');
+    d.className = 'c';
+    d.dataset.i = i;
+    d.style.setProperty('--cs', cs + 'px');
+    bindCell(d, i);
+    field.appendChild(d);
+  });
+  loadBest();
+}
+
+function idx(x, y){ return y * COLS + x; }
+
+function neighbours(i){
+  const x = i % COLS, y = Math.floor(i / COLS), out = [];
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++){
+      if (!dx && !dy) continue;
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS) out.push(idx(nx, ny));
+    }
+  return out;
+}
+
+function placeMines(safeIdx){
+  // первый ход никогда не попадает на мину — и соседи тоже чистые
+  const safe = new Set([safeIdx, ...neighbours(safeIdx)]);
+  let placed = 0, guard = 0;
+  while (placed < MINES && guard++ < 100000){
+    const i = Math.floor(Math.random() * cells.length);
+    if (cells[i].mine || safe.has(i)) continue;
+    cells[i].mine = true;
+    placed++;
+  }
+  // пересчитываем числа
+  cells.forEach((c, i) => {
+    if (c.mine) return;
+    c.n = neighbours(i).filter(j => cells[j].mine).length;
+  });
+}
+
+function startTimer(){
+  if (timer) return;
+  t0 = Date.now();
+  timer = setInterval(() => {
+    $('#time').textContent = Math.floor((Date.now() - t0) / 1000);
+  }, 250);
+}
+
+function stopTimer(){ clearInterval(timer); timer = null; }
+
+function paint(i){
+  const c = cells[i], d = field.children[i];
+  if (!d) return;
+  d.className = 'c';
+  d.textContent = '';
+  if (c.open){
+    d.classList.add('open');
+    if (c.mine){
+      d.classList.add('mine'); d.textContent = '💣';
+    } else if (c.n){
+      d.textContent = c.n;
+      d.classList.add('n' + c.n);
+    }
+  } else if (c.flag){
+    d.classList.add('flag');
+    d.textContent = '⚑';
+  }
+}
+
+function openCell(i){
+  const c = cells[i];
+  if (c.open || c.flag || dead || won) return;
+  if (!started){ started = true; placeMines(i); startTimer(); }
+
+  c.open = true;
+  opened++;
+  paint(i);
+
+  if (c.mine){
+    c.boom = true;
+    field.children[i].classList.add('boom');
+    return lose();
+  }
+  if (c.n === 0){
+    // каскад: открываем пустые области
+    const stack = neighbours(i);
+    const seen = new Set([i]);
+    while (stack.length){
+      const j = stack.pop();
+      if (seen.has(j)) continue;
+      seen.add(j);
+      const cj = cells[j];
+      if (cj.open || cj.flag || cj.mine) continue;
+      cj.open = true; opened++; paint(j);
+      if (cj.n === 0) stack.push(...neighbours(j));
+    }
+  }
+  checkWin();
+}
+
+function toggleFlag(i){
+  const c = cells[i];
+  if (c.open || dead || won) return;
+  if (!started){ started = true; placeMines(i); startTimer(); }
+  c.flag = !c.flag;
+  flags += c.flag ? 1 : -1;
+  $('#mines').textContent = MINES - flags;
+  paint(i);
+  checkWin();
+}
+
+function lose(){
+  dead = true;
+  stopTimer();
+  // показываем все мины
+  cells.forEach((c, i) => {
+    if (c.mine && !c.open){ c.open = true; paint(i); }
+  });
+  const i = cells.findIndex(c => c.boom);
+  if (i >= 0) field.children[i].classList.add('boom');
+  $('#ov-em').textContent = '💥';
+  $('#ov-t').textContent = 'Взрыв';
+  $('#ov-p').textContent = 'Попробуйте ещё раз — поле теперь знакомое';
+  setTimeout(() => $('#over').classList.add('on'), 700);
+}
+
+function checkWin(){
+  const need = COLS * ROWS - MINES;
+  if (opened < need) return;
+  won = true;
+  stopTimer();
+  const secs = Math.floor((Date.now() - t0) / 1000);
+  const bk = bestKey();
+  const prev = +(localStorage.getItem(bk) || 0);
+  if (!prev || secs < prev){
+    localStorage.setItem(bk, secs);
+    $('#ov-p').textContent = 'Новый рекорд: ' + secs + ' с';
+  } else {
+    $('#ov-p').textContent = 'Время: ' + secs + ' с · рекорд: ' + prev + ' с';
+  }
+  loadBest();
+  $('#ov-em').textContent = '🎉';
+  $('#ov-t').textContent = 'Поле очищено';
+  cells.forEach((c, i) => { if (c.mine && !c.flag){ c.flag = true; paint(i); } });
+  $('#mines').textContent = 0;
+  setTimeout(() => $('#over').classList.add('on'), 500);
+}
+
+/* ── управление клеткой: касание / долгое нажатие / правая кнопка ── */
+function bindCell(d, i){
+  let pressTimer = null, longPressed = false;
+
+  function down(e){
+    longPressed = false;
+    if (e.button === 2) return;              // правую обработает contextmenu
+    if (flagMode && e.pointerType !== 'mouse'){
+      // в режиме флажка касание ставит флаг
+      longPressed = true;
+      toggleFlag(i);
+      return;
+    }
+    pressTimer = setTimeout(() => {
+      longPressed = true;
+      toggleFlag(i);
+    }, 380);
+  }
+  function up(e){
+    if (pressTimer){ clearTimeout(pressTimer); pressTimer = null; }
+    if (e.button === 2 || longPressed) return;
+    const c = cells[i];
+    // касание по уже открытой цифре — открыть соседей
+    if (c.open && c.n > 0){
+      const nb = neighbours(i);
+      const flagged = nb.filter(j => cells[j].flag).length;
+      if (flagged === c.n) nb.forEach(j => { if (!cells[j].flag) openCell(j); });
+      return;
+    }
+    openCell(i);
+  }
+  function cancel(){ if (pressTimer){ clearTimeout(pressTimer); pressTimer = null; } }
+
+  d.addEventListener('pointerdown', down);
+  d.addEventListener('pointerup', up);
+  d.addEventListener('pointerleave', cancel);
+  d.addEventListener('pointercancel', cancel);
+  d.addEventListener('contextmenu', e => { e.preventDefault(); toggleFlag(i); });
+}
+
+/* ── интерфейс ── */
+document.querySelectorAll('#lvl button').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('#lvl button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    lvl = +b.dataset.l;
+    setup();
+  });
+});
+
+$('#flagmode').addEventListener('click', () => {
+  flagMode = !flagMode;
+  $('#flagmode').classList.toggle('on', flagMode);
+  $('#fm-ico').textContent = flagMode ? '⚐' : '⚑';
+});
+
+$('#ov-b').addEventListener('click', setup);
+window.addEventListener('resize', () => { setup(); });
+
+setup();
+</script>
+</body>
+</html>

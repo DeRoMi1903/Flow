@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>TactOS — Браузер</title>
+<style>
+  /* ─────────────────────────── Браузер TactOS ───────────────────────────
+     Отдельное окно со вкладками. Вкладка — это iframe: WebKitGTK рисует
+     сайт сам, оболочке остаётся рамка и управление. Всё, что браузер
+     разрешает, он разрешает и здесь — политика та же, что у системного
+     WebKit, поэтому сайты работают без костылей. */
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{height:100%; margin:0; overflow:hidden; font-family:"Open Sans","Segoe UI",system-ui,sans-serif;
+    background:#f3f3f3; color:#1b1b1b}
+  html[data-theme="dark"] body{background:#202020; color:#fff}
+
+  .app{display:flex; flex-direction:column; height:100%}
+
+  /* ── вкладки ── */
+  .tabs{display:flex; align-items:flex-end; gap:2px; padding:6px 8px 0;
+    background:#e8e8e8; overflow-x:auto; overflow-y:hidden; height:40px; flex:0 0 auto}
+  html[data-theme="dark"] .tabs{background:#1a1a1a}
+  .tab{position:relative; display:flex; align-items:center; gap:7px; min-width:120px;
+    max-width:220px; height:34px; padding:0 8px 0 12px; border-radius:8px 8px 0 0;
+    font-size:12.5px; cursor:pointer; color:#3b3b3b; background:transparent;
+    border:0; font-family:inherit; flex:0 0 auto; transition:background .14s}
+  html[data-theme="dark"] .tab{color:#cfcfcf}
+  .tab:hover{background:rgba(255,255,255,.55)}
+  html[data-theme="dark"] .tab:hover{background:rgba(255,255,255,.07)}
+  .tab.on{background:#fbfbfb; color:#111}
+  html[data-theme="dark"] .tab.on{background:#2b2b2b; color:#fff}
+  .tab .ttl{flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    text-align:left}
+  .tab .fav{width:16px; height:16px; flex:0 0 auto; display:grid; place-items:center;
+    font-size:11px; border-radius:4px; background:#d8d8d8; color:#555; font-weight:700}
+  html[data-theme="dark"] .tab .fav{background:#3a3a3a; color:#bbb}
+  .tab .x{width:20px; height:20px; border-radius:4px; border:0; background:transparent;
+    color:inherit; cursor:pointer; display:grid; place-items:center; font-size:15px;
+    line-height:1; flex:0 0 auto; opacity:.65}
+  .tab .x:hover{background:rgba(0,0,0,.12); opacity:1}
+  html[data-theme="dark"] .tab .x:hover{background:rgba(255,255,255,.14)}
+  .newtab{width:32px; height:32px; border:0; background:transparent; border-radius:7px;
+    cursor:pointer; color:#444; font-size:20px; display:grid; place-items:center; flex:0 0 auto}
+  html[data-theme="dark"] .newtab{color:#ccc}
+  .newtab:hover{background:rgba(0,0,0,.09)}
+  html[data-theme="dark"] .newtab:hover{background:rgba(255,255,255,.1)}
+
+  /* ── адресная строка ── */
+  .bar{display:flex; align-items:center; gap:6px; padding:6px 8px;
+    background:#fbfbfb; border-bottom:1px solid rgba(0,0,0,.09); flex:0 0 auto}
+  html[data-theme="dark"] .bar{background:#2b2b2b; border-bottom-color:rgba(255,255,255,.09)}
+  .nbtn{width:34px; height:34px; border:0; border-radius:8px; background:transparent;
+    color:inherit; cursor:pointer; display:grid; place-items:center; flex:0 0 auto;
+    opacity:.8; transition:background .12s, opacity .12s}
+  .nbtn:hover{background:rgba(0,0,0,.07); opacity:1}
+  html[data-theme="dark"] .nbtn:hover{background:rgba(255,255,255,.09)}
+  .nbtn:disabled{opacity:.3; cursor:default}
+  .addr{flex:1 1 auto; display:flex; align-items:center; gap:8px; height:34px;
+    padding:0 12px; border-radius:99px; background:#ececec;
+    border:1px solid transparent; transition:background .14s, border-color .14s}
+  html[data-theme="dark"] .addr{background:#1f1f1f}
+  .addr:focus-within{background:#fff; border-color:#0067c0; box-shadow:0 0 0 2px rgba(0,103,192,.16)}
+  html[data-theme="dark"] .addr:focus-within{background:#111}
+  .addr input{flex:1 1 auto; border:0; background:transparent; outline:none;
+    font-size:13.5px; font-family:inherit; color:inherit; min-width:0}
+  .addr .lock{opacity:.5; font-size:12px; flex:0 0 auto}
+
+  /* ── подсказки над адресной строкой ── */
+  .suggest{position:absolute; z-index:40; margin-top:44px; margin-left:76px;
+    width:min(560px, 62vw); background:#fff; border:1px solid rgba(0,0,0,.12);
+    border-radius:10px; box-shadow:0 18px 40px rgba(0,0,0,.22); overflow:hidden;
+    display:none}
+  html[data-theme="dark"] .suggest{background:#2b2b2b; border-color:rgba(255,255,255,.14)}
+  .suggest.on{display:block}
+  .sug{display:flex; align-items:center; gap:10px; padding:10px 14px; font-size:13px;
+    cursor:pointer; border:0; background:transparent; width:100%; text-align:left;
+    color:inherit; font-family:inherit}
+  .sug:hover, .sug.sel{background:rgba(0,103,192,.1)}
+  .sug .ico{width:22px; height:22px; border-radius:5px; background:#e4e4e4;
+    display:grid; place-items:center; font-size:11px; flex:0 0 auto; color:#555}
+  html[data-theme="dark"] .sug .ico{background:#3d3d3d; color:#bbb}
+  .sug .t{flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .sug .u{color:#8a8a8a; font-size:11.5px; margin-left:auto; flex:0 0 auto;
+    max-width:40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+
+  /* ── содержимое ── */
+  .view{position:relative; flex:1 1 auto; background:#fff}
+  html[data-theme="dark"] .view{background:#1a1a1a}
+  .view iframe{position:absolute; inset:0; width:100%; height:100%; border:0; background:#fff}
+
+  /* ── новая вкладка ── */
+  .home{position:absolute; inset:0; overflow:auto; padding:7vh 6vw;
+    background:linear-gradient(180deg,#fbfbfb,#f0f4f8)}
+  html[data-theme="dark"] .home{background:linear-gradient(180deg,#232323,#1a1f24)}
+  .home .hello{max-width:760px; margin:0 auto}
+  .home h1{font-size:30px; font-weight:600; margin:0 0 6px; letter-spacing:-.4px}
+  .home p.sub{margin:0 0 26px; color:#6b6b6b; font-size:13.5px}
+  html[data-theme="dark"] .home p.sub{color:#a8a8a8}
+  .bigsearch{display:flex; align-items:center; gap:10px; height:52px; padding:0 18px;
+    border-radius:99px; background:#fff; border:1px solid rgba(0,0,0,.13);
+    box-shadow:0 6px 18px rgba(0,0,0,.07); margin-bottom:32px}
+  html[data-theme="dark"] .bigsearch{background:#2b2b2b; border-color:rgba(255,255,255,.14);
+    box-shadow:0 6px 18px rgba(0,0,0,.35)}
+  .bigsearch input{flex:1 1 auto; border:0; outline:none; background:transparent;
+    font-size:15px; font-family:inherit; color:inherit}
+  .quick{display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:12px}
+  .q{display:flex; flex-direction:column; align-items:center; gap:9px; padding:16px 8px;
+    border-radius:12px; border:1px solid transparent; background:#fff; cursor:pointer;
+    font-family:inherit; font-size:12px; color:inherit;
+    box-shadow:0 2px 8px rgba(0,0,0,.05); transition:transform .12s, box-shadow .12s}
+  html[data-theme="dark"] .q{background:#2b2b2b; box-shadow:0 2px 8px rgba(0,0,0,.3)}
+  .q:hover{transform:translateY(-2px); box-shadow:0 8px 20px rgba(0,0,0,.12)}
+  .q .logo{width:40px; height:40px; border-radius:11px; display:grid; place-items:center;
+    font-weight:700; font-size:17px; color:#fff}
+  .home .hist{margin-top:34px}
+  .home .hist h2{font-size:13px; text-transform:uppercase; letter-spacing:.6px;
+    color:#8a8a8a; margin:0 0 12px; font-weight:600}
+  .hitem{display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:8px;
+    cursor:pointer; border:0; background:transparent; width:100%; text-align:left;
+    font-family:inherit; font-size:13px; color:inherit}
+  .hitem:hover{background:rgba(0,103,192,.1)}
+  .hitem .u{color:#8a8a8a; font-size:11.5px; margin-left:auto; max-width:46%;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+
+  /* ── состояния ── */
+  .state{position:absolute; inset:0; display:none; flex-direction:column; align-items:center;
+    justify-content:center; gap:14px; padding:8vh 10vw; text-align:center;
+    background:#fbfbfb}
+  html[data-theme="dark"] .state{background:#1c1c1c}
+  .state.on{display:flex}
+  .state .big{font-size:40px; opacity:.5}
+  .state h2{margin:0; font-size:19px; font-weight:600}
+  .state p{margin:0; color:#6b6b6b; font-size:13.5px; line-height:1.6; max-width:520px}
+  html[data-theme="dark"] .state p{color:#a0a0a0}
+  .state button{margin-top:8px; height:38px; padding:0 20px; border-radius:8px; border:0;
+    background:#0067c0; color:#fff; font-size:13.5px; font-family:inherit; cursor:pointer;
+    font-weight:600}
+
+  /* ── панель загрузки ── */
+  .loadbar{position:absolute; left:0; right:0; top:0; height:2.5px; z-index:20;
+    background:transparent; overflow:hidden; opacity:0; transition:opacity .2s}
+  .loadbar.on{opacity:1}
+  .loadbar i{display:block; height:100%; width:30%; border-radius:2px;
+    background:linear-gradient(90deg,#0fd3d8,#0067c0);
+    animation:slide 1.1s cubic-bezier(.4,0,.6,1) infinite}
+  @keyframes slide{0%{margin-left:-32%}100%{margin-left:102%}}
+
+  /* ── меню ── */
+  .menu{position:absolute; right:10px; top:86px; z-index:60; width:250px; padding:6px;
+    background:#fff; border:1px solid rgba(0,0,0,.12); border-radius:10px;
+    box-shadow:0 18px 40px rgba(0,0,0,.24); display:none}
+  html[data-theme="dark"] .menu{background:#2b2b2b; border-color:rgba(255,255,255,.14)}
+  .menu.on{display:block}
+  .menu button{display:flex; align-items:center; gap:10px; width:100%; padding:9px 12px;
+    border:0; background:transparent; border-radius:7px; font-family:inherit;
+    font-size:13px; color:inherit; cursor:pointer; text-align:left}
+  .menu button:hover{background:rgba(0,0,0,.07)}
+  html[data-theme="dark"] .menu button:hover{background:rgba(255,255,255,.09)}
+  .menu hr{border:0; border-top:1px solid rgba(0,0,0,.1); margin:6px 4px}
+  html[data-theme="dark"] .menu hr{border-top-color:rgba(255,255,255,.12)}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- вкладки -->
+  <div class="tabs" id="tabs">
+    <button class="newtab" id="tab-new" title="Новая вкладка">+</button>
+  </div>
+
+  <!-- адресная строка -->
+  <div class="bar">
+    <button class="nbtn" id="nav-back" title="Назад">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <button class="nbtn" id="nav-fwd" title="Вперёд">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <button class="nbtn" id="nav-reload" title="Обновить">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+    </button>
+    <button class="nbtn" id="nav-home" title="Домой">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+    </button>
+    <div class="addr">
+      <span class="lock" id="addr-lock">🔒</span>
+      <input id="addr" placeholder="Введите адрес или поисковый запрос"
+             autocomplete="off" spellcheck="false">
+    </div>
+    <button class="nbtn" id="nav-menu" title="Меню">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+        <circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/>
+        <circle cx="12" cy="19" r="1.8"/></svg>
+    </button>
+  </div>
+
+  <!-- содержимое -->
+  <div class="view" id="view">
+    <div class="loadbar" id="loadbar"><i></i></div>
+
+    <!-- стартовая страница -->
+    <div class="home" id="home">
+      <div class="hello">
+        <h1 id="greet">Новая вкладка</h1>
+        <p class="sub">Введите адрес или ищите прямо здесь — всё работает без интернета в поиске по закладкам</p>
+        <div class="bigsearch">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/>
+            <path d="M20 20l-3.5-3.5"/></svg>
+          <input id="home-q" placeholder="Поиск или адрес…" autocomplete="off">
+        </div>
+        <div class="quick" id="quick"></div>
+        <div class="hist">
+          <h2>Недавно открытые</h2>
+          <div id="hist-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- состояния -->
+    <div class="state" id="state-offline">
+      <div class="big">📡</div>
+      <h2>Нет подключения к интернету</h2>
+      <p>Адрес недоступен. Проверьте Wi-Fi в параметрах системы — как только сеть
+         появится, страница загрузится сама.</p>
+      <button onclick="TactBrowser.reloadTab()">Попробовать снова</button>
+    </div>
+    <div class="state" id="state-blocked">
+      <div class="big">🛡</div>
+      <h2>Сайт отказался открываться внутри окна</h2>
+      <p>Некоторые сайты запрещают показ в рамке. Такой адрес можно открыть
+         в отдельном окне браузера.</p>
+      <button onclick="TactBrowser.openExternal()">Открыть в отдельном окне</button>
+    </div>
+  </div>
+
+  <!-- меню -->
+  <div class="menu" id="menu">
+    <button id="m-bookmark">★ Добавить в закладки</button>
+    <button id="m-history">🕘 История</button>
+    <button id="m-clear">⌫ Очистить историю</button>
+    <hr>
+    <button id="m-close">✕ Закрыть браузер</button>
+  </div>
+</div>
+
+<div class="suggest" id="suggest"></div>
+
+<script>
+/* ═════════════════════════════ ТактOS Browser ═════════════════════════════
+   Простой, но настоящий браузер: вкладки, история, закладки, поиск.
+   Устроен на iframe — это единственный способ показать чужой сайт внутри
+   оболочки, не изобретая движок рендеринга. Всё, что не влезает в рамку
+   (X-Frame-Options), честно предлагается открыть отдельно.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const STORE = {
+  get(k, d){ try { return JSON.parse(localStorage.getItem('tb_' + k)) ?? d; } catch { return d; } },
+  set(k, v){ try { localStorage.setItem('tb_' + k, JSON.stringify(v)); } catch {} }
+};
+
+const SEARCH = 'https://duckduckgo.com/?q=';
+const BOOKMARKS = [
+  {nm:'Поиск',      u:'https://duckduckgo.com', c:'#de5833', l:'D'},
+  {nm:'Википедия',  u:'https://ru.m.wikipedia.org', c:'#000000', l:'W'},
+  {nm:'Погода',     u:'https://m.gismeteo.ru', c:'#1f7bd8', l:'☁'},
+  {nm:'Почта',      u:'https://mail.ru', c:'#005ff9', l:'@'},
+  {nm:'Видео',      u:'https://m.youtube.com', c:'#ff0000', l:'▶'},
+  {nm:'Новости',    u:'https://lenta.ru', c:'#e2231a', l:'N'},
+  {nm:'Карты',      u:'https://yandex.ru/maps', c:'#fc3f1d', l:'⌖'},
+  {nm:'GitHub',     u:'https://github.com', c:'#24292f', l:'</>'},
+  {nm:'Переводчик', u:'https://translate.yandex.ru', c:'#fc3f1d', l:'Я'},
+  {nm:'Книги',      u:'https://libgen.is', c:'#2e7d32', l:'📖'},
+];
+
+let tabs = [];          // {id, url, title, hist:[], hi:0, iframe, home}
+let active = null;
+let nextId = 1;
+
+/* ── адрес: URL это или запрос? ── */
+function toUrl(raw){
+  const s = (raw || '').trim();
+  if (!s) return '';
+  if (/^(https?|file|about):/i.test(s)) return s;
+  // похоже на домен?
+  if (/^[\w-]+(\.[\w-]+)+(\/|$|\?|#|:)/.test(s) && !s.includes(' '))
+    return 'https://' + s;
+  if (s === 'localhost' || /^localhost[:\/]/.test(s)) return 'http://' + s;
+  return SEARCH + encodeURIComponent(s);
+}
+
+function prettyUrl(u){
+  try {
+    const x = new URL(u);
+    return x.host + (x.pathname !== '/' ? x.pathname : '') + (x.search || '');
+  } catch { return u; }
+}
+
+function hostOf(u){
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; }
+}
+
+/* ── история просмотров ── */
+function addHistory(url, title){
+  if (!url || url.startsWith('about:') || url === 'home') return;
+  const h = STORE.get('history', []);
+  if (h.length && h[0].u === url) return;
+  h.unshift({ u: url, t: title || hostOf(url), ts: Date.now() });
+  STORE.set('history', h.slice(0, 200));
+  renderHistory();
+  renderHome();
+}
+
+/* ── вкладки ── */
+function newTab(url, activate = true){
+  const id = nextId++;
+  const tab = {
+    id, url: '', title: 'Новая вкладка',
+    iframe: document.createElement('iframe'),
+    home: true
+  };
+  tab.iframe.setAttribute('referrerpolicy', 'no-referrer');
+  tab.iframe.setAttribute('allow', 'clipboard-read; clipboard-write; fullscreen');
+  tab.iframe.style.display = 'none';
+  tab.iframe.addEventListener('load', () => {
+    tab.loading = false;
+    const bar = $('#loadbar');
+    if (tab === active) bar.classList.remove('on');
+    let t = '';
+    try { t = tab.iframe.contentDocument?.title || ''; } catch {}
+    if (t) { tab.title = t; }
+    else if (tab.url) tab.title = hostOf(tab.url) || tab.url;
+    renderTabs();
+    saveSession();
+  });
+  $('#view').appendChild(tab.iframe);
+  tabs.push(tab);
+  if (activate) selectTab(id);
+  if (url) go(tab, url);
+  else { tab.home = true; renderHome(); }
+  return tab;
+}
+
+function selectTab(id){
+  const t = tabs.find(x => x.id === id);
+  if (!t) return;
+  active = t;
+  /* iframe показываем, только когда во вкладке есть настоящая страница.
+     Иначе пустой белый iframe лежит поверх стартовой — и её не видно. */
+  tabs.forEach(x => {
+    const show = (x === t) && !!x.url;
+    x.iframe.style.display = show ? 'block' : 'none';
+  });
+  $('#home').style.display = t.home ? '' : 'none';
+  $('#state-offline').classList.remove('on');
+  $('#state-blocked').classList.remove('on');
+  $('#addr').value = t.url || '';
+  renderTabs();
+  if (t.home) renderHome();
+  saveSession();
+}
+
+function closeTab(id){
+  const i = tabs.findIndex(x => x.id === id);
+  if (i < 0) return;
+  const t = tabs[i];
+  t.iframe.remove();
+  tabs.splice(i, 1);
+  if (!tabs.length) { newTab('', true); return; }
+  if (active === t) selectTab(tabs[Math.max(0, i - 1)].id);
+  else renderTabs();
+  saveSession();
+}
+
+function go(tab, rawUrl){
+  const url = toUrl(rawUrl);
+  if (!url) return;
+  tab.home = false;
+  tab.url = url;
+  tab.loading = true;
+  tab.title = hostOf(url) || url;
+  $('#home').style.display = 'none';
+  $('#state-offline').classList.remove('on');
+  $('#state-blocked').classList.remove('on');
+  if (tab === active) {
+    $('#addr').value = url;
+    $('#loadbar').classList.add('on');
+  }
+  // Явно включаем iframe и грузим
+  tab.iframe.style.display = '';
+  tab.iframe.src = url;
+  tab.hist = tab.hist || [];
+  tab.hist.push(url);
+  tab.hi = tab.hist.length - 1;
+  addHistory(url, tab.title);
+  renderTabs();
+
+  // Проверяем через 3 с, загрузилось ли хоть что-то
+  clearTimeout(tab._t);
+  tab._t = setTimeout(() => {
+    let ok = false;
+    try { ok = !!tab.iframe.contentDocument; } catch { ok = true; }
+    if (!ok && tab === active) {
+      $('#state-blocked').classList.add('on');
+    }
+  }, 3200);
+  saveSession();
+}
+
+/* ── навигация ── */
+function back(){
+  const t = active;
+  if (t && t.hist && t.hi > 0) { t.hi--; t.url = t.hist[t.hi]; t.iframe.src = t.url;
+    $('#addr').value = t.url; }
+}
+function fwd(){
+  const t = active;
+  if (t && t.hist && t.hi < t.hist.length - 1) {
+    t.hi++; t.url = t.hist[t.hi]; t.iframe.src = t.url; $('#addr').value = t.url;
+  }
+}
+function reload(){
+  if (!active) return;
+  if (active.home) { renderHome(); return; }
+  active.iframe.src = active.url;
+}
+
+/* ── отрисовка ── */
+const $ = s => document.querySelector(s);
+
+function renderTabs(){
+  const box = $('#tabs');
+  [...box.querySelectorAll('.tab')].forEach(e => e.remove());
+  tabs.forEach(t => {
+    const b = document.createElement('button');
+    b.className = 'tab' + (t === active ? ' on' : '');
+    b.innerHTML = `<span class="fav">${(hostOf(t.url) || 'T').charAt(0).toUpperCase()}</span>` +
+                  `<span class="ttl">${(t.title || 'Новая вкладка').slice(0, 40)}</span>` +
+                  `<span class="x">×</span>`;
+    b.addEventListener('click', e => {
+      if (e.target.classList.contains('x')) { closeTab(t.id); return; }
+      selectTab(t.id);
+    });
+    box.insertBefore(b, $('#tab-new'));
+  });
+}
+
+function renderHome(){
+  const q = $('#quick');
+  if (q) {
+    q.innerHTML = BOOKMARKS.map(b =>
+      `<button class="q" data-u="${b.u}">
+         <span class="logo" style="background:${b.c}">${b.l}</span>
+         <span>${b.nm}</span></button>`).join('');
+    q.querySelectorAll('.q').forEach(el => {
+      el.addEventListener('click', () => navigate(el.dataset.u));
+    });
+  }
+  const h = STORE.get('history', []).slice(0, 6);
+  const list = $('#hist-list');
+  if (list) {
+    list.innerHTML = h.length ? h.map(x =>
+      `<button class="hitem" data-u="${x.u}">
+         <span>${(x.t || '').slice(0, 48)}</span>
+         <span class="u">${prettyUrl(x.u)}</span></button>`).join('')
+      : `<div style="font-size:12.5px;color:#8a8a8a;padding:4px 12px">Пока пусто</div>`;
+    list.querySelectorAll('.hitem').forEach(el => {
+      el.addEventListener('click', () => navigate(el.dataset.u));
+    });
+  }
+}
+
+function renderHistory(){ renderHome(); }
+
+function navigate(raw){
+  if (!active) newTab(raw);
+  else go(active, raw);
+}
+
+/* ── сохранение сессии, чтобы после перезапуска вкладки вернулись ── */
+function saveSession(){
+  try {
+    STORE.set('session', tabs.map(t => ({
+      u: t.home ? '' : t.url, h: t.hist || [], i: t.hi || 0
+    })));
+  } catch {}
+}
+function restoreSession(){
+  const s = STORE.get('session', []);
+  if (s.length) {
+    s.forEach(x => {
+      const t = newTab(x.u || '', false);
+      if (x.h) { t.hist = x.h; t.hi = x.i || 0; }
+    });
+    selectTab(tabs[0].id);
+  } else {
+    newTab('', true);
+  }
+}
+
+/* ── поиск в адресной строке ── */
+const SUGGEST_MIN = 2;
+let sugList = [], sugSel = -1;
+
+function buildSuggest(q){
+  const out = [];
+  const s = q.trim();
+  if (!s) return out;
+  const url = toUrl(s);
+  out.push({ k: 'go', t: s, u: url, ico: '→' });
+  const hist = STORE.get('history', []);
+  hist.filter(h => (h.u + ' ' + (h.t || '')).toLowerCase().includes(s.toLowerCase()))
+      .slice(0, 4)
+      .forEach(h => out.push({ k: 'h', t: h.t || h.u, u: h.u, ico: '🕘' }));
+  BOOKMARKS.filter(b => b.nm.toLowerCase().includes(s.toLowerCase()))
+      .slice(0, 3)
+      .forEach(b => out.push({ k: 'b', t: b.nm, u: b.u, ico: '★' }));
+  return out;
+}
+
+function showSuggest(){
+  const q = $('#addr').value;
+  sugList = buildSuggest(q);
+  sugSel = -1;
+  const box = $('#suggest');
+  if (!sugList.length) { box.classList.remove('on'); return; }
+  box.innerHTML = sugList.map((s, i) =>
+    `<button class="sug" data-i="${i}">
+       <span class="ico">${s.ico}</span>
+       <span class="t">${s.t}</span>
+       <span class="u">${prettyUrl(s.u)}</span>
+     </button>`).join('');
+  box.querySelectorAll('.sug').forEach(el => {
+    el.addEventListener('mousedown', e => { e.preventDefault(); pickSuggest(+el.dataset.i); });
+  });
+  box.classList.add('on');
+}
+
+function pickSuggest(i){
+  const s = sugList[i];
+  if (!s) return;
+  $('#suggest').classList.remove('on');
+  $('#addr').blur();
+  navigate(s.u);
+}
+
+/* ── события ── */
+$('#tab-new').addEventListener('click', () => newTab('', true));
+$('#nav-back').addEventListener('click', back);
+$('#nav-fwd').addEventListener('click', fwd);
+$('#nav-reload').addEventListener('click', reload);
+$('#nav-home').addEventListener('click', () => {
+  if (!active) return;
+  active.home = true;
+  active.iframe.src = 'about:blank';
+  active.iframe.style.display = 'none';
+  $('#addr').value = '';
+  selectTab(active.id);
+});
+
+$('#addr').addEventListener('input', showSuggest);
+$('#addr').addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (sugSel >= 0 && sugList[sugSel]) pickSuggest(sugSel);
+    else {
+      $('#suggest').classList.remove('on');
+      navigate($('#addr').value);
+      $('#addr').blur();
+    }
+  } else if (e.key === 'Escape') {
+    $('#suggest').classList.remove('on');
+    $('#addr').blur();
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    sugSel += (e.key === 'ArrowDown' ? 1 : -1);
+    sugSel = Math.max(-1, Math.min(sugList.length - 1, sugSel));
+    document.querySelectorAll('.sug').forEach((el, i) =>
+      el.classList.toggle('sel', i === sugSel));
+  }
+});
+$('#addr').addEventListener('focus', () => $('#addr').select());
+$('#addr').addEventListener('blur', () =>
+  setTimeout(() => $('#suggest').classList.remove('on'), 140));
+
+$('#home-q').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { navigate($('#home-q').value); $('#home-q').value = ''; }
+});
+
+/* меню */
+$('#nav-menu').addEventListener('click', e => {
+  e.stopPropagation();
+  $('#menu').classList.toggle('on');
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('#menu') && !e.target.closest('#nav-menu'))
+    $('#menu').classList.remove('on');
+});
+$('#m-bookmark').addEventListener('click', () => {
+  if (!active || !active.url) return;
+  const bms = STORE.get('bookmarks', []);
+  bms.unshift({ u: active.url, t: active.title, ts: Date.now() });
+  STORE.set('bookmarks', bms.slice(0, 100));
+  $('#menu').classList.remove('on');
+  flash('Добавлено в закладки');
+});
+$('#m-history').addEventListener('click', () => {
+  $('#menu').classList.remove('on');
+  if (!active) return;
+  active.home = true; active.iframe.style.display = 'none';
+  selectTab(active.id);
+});
+$('#m-clear').addEventListener('click', () => {
+  STORE.set('history', []);
+  renderHome();
+  $('#menu').classList.remove('on');
+  flash('История очищена');
+});
+$('#m-close').addEventListener('click', () => {
+  if (window.TactOS && TactOS.closeWindow) TactOS.closeWindow();
+  else history.back();
+});
+
+function flash(text){
+  const d = document.createElement('div');
+  d.textContent = text;
+  d.style.cssText = 'position:fixed;left:50%;bottom:22px;transform:translateX(-50%);' +
+    'background:rgba(20,20,20,.92);color:#fff;padding:9px 16px;border-radius:8px;' +
+    'font-size:13px;z-index:99;pointer-events:none';
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 1600);
+}
+
+/* hotkeys браузера */
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key === 't') { e.preventDefault(); newTab('', true); }
+  else if (e.ctrlKey && e.key === 'w') { e.preventDefault(); if (active) closeTab(active.id); }
+  else if (e.ctrlKey && e.key === 'l') { e.preventDefault(); $('#addr').focus(); }
+  else if (e.key === 'F5') { e.preventDefault(); reload(); }
+});
+
+/* внешние вызовы из оболочки */
+window.TactBrowser = {
+  navigate, newTab,
+  reloadTab: reload,
+  /* состояние — для панели и для автотестов */
+  getActive(){ return active ? { id: active.id, url: active.url, title: active.title, home: active.home } : null; },
+  list(){ return tabs.map(t => ({ id: t.id, url: t.url, title: t.title })); },
+  openExternal(){
+    if (!active || !active.url) return;
+    fetch('/api/ui/open', { method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ url: active.url }) }).catch(() => {});
+  }
+};
+
+/* тема — как в системе */
+try {
+  const th = localStorage.getItem('tactos-theme');
+  if (th) document.documentElement.dataset.theme = th;
+} catch {}
+
+restoreSession();
+</script>
+</body>
+</html>

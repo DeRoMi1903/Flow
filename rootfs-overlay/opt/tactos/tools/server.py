@@ -453,6 +453,155 @@ def check_updates():
 
 
 # ------------------------------------------------------------------ users
+def _safe_rel(path):
+    """Путь внутри WEB_DIR или None.
+
+    Никаких «..», никаких абсолютных путей: запрос приходит из браузера,
+    и он не должен уметь выйти за пределы каталога интерфейса.
+    """
+    rel = path.lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        return None
+    full = os.path.normpath(os.path.join(WEB_DIR, rel))
+    if not full.startswith(os.path.normpath(WEB_DIR) + os.sep):
+        return None
+    return rel
+
+
+def _read(pth, default=""):
+    try:
+        with open(pth, "r", encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def system_stats():
+    """Живые показатели машины для виджета «Монитор».
+
+    Всё читается из /proc и /sys — без psutil, без внешних пакетов:
+    на минимальном образе TactOS их может не быть.
+    """
+    out = {"ok": True}
+
+    # загрузка CPU: две выборки /proc/stat с паузой
+    def cpu_snapshot():
+        f = _read("/proc/stat", "").splitlines()
+        if not f:
+            return None
+        v = [int(x) for x in f[0].split()[1:]]
+        idle = v[3] + (v[4] if len(v) > 4 else 0)
+        return sum(v), idle
+
+    a = cpu_snapshot()
+    time.sleep(0.12)
+    b = cpu_snapshot()
+    if a and b and b[0] > a[0]:
+        total = b[0] - a[0]
+        idle = b[1] - a[1]
+        out["cpu"] = round(100.0 * (total - idle) / total, 1)
+        out["cores"] = os.cpu_count() or 1
+    else:
+        out["cpu"] = 0
+        out["cores"] = os.cpu_count() or 1
+
+    # память
+    mem = {}
+    for line in _read("/proc/meminfo", "").splitlines():
+        k, _, v = line.partition(":")
+        mem[k] = int(v.strip().split()[0]) if v.strip() else 0
+    total = mem.get("MemTotal", 0) // 1024
+    avail = mem.get("MemAvailable", mem.get("MemFree", 0)) // 1024
+    out["ram_total"] = total
+    out["ram_used"] = max(0, total - avail)
+    out["ram_pct"] = round(100.0 * (total - avail) / total, 1) if total else 0
+
+    # диск корня
+    try:
+        st = os.statvfs("/")
+        dt = st.f_blocks * st.f_frsize // (1024 ** 2)
+        dfree = st.f_bavail * st.f_frsize // (1024 ** 2)
+        out["disk_total"] = dt
+        out["disk_free"] = dfree
+        out["disk_pct"] = round(100.0 * (dt - dfree) / dt, 1) if dt else 0
+    except Exception:  # noqa: BLE001
+        out["disk_total"] = out["disk_free"] = out["disk_pct"] = 0
+
+    # температура
+    for pth in ("/sys/class/thermal/thermal_zone0/temp",
+                "/sys/class/hwmon/hwmon0/temp1_input"):
+        raw = _read(pth)
+        if raw.isdigit():
+            out["temp"] = round(int(raw) / 1000.0, 1)
+            break
+
+    # uptime и хост
+    up = _read("/proc/uptime").split()
+    out["uptime"] = int(float(up[0])) if up else 0
+    out["host"] = socket.gethostname()
+    try:
+        with open("/proc/loadavg") as f:
+            out["load"] = " ".join(f.read().split()[:3])
+    except Exception:  # noqa: BLE001
+        out["load"] = ""
+
+    # самые прожорливые процессы
+    procs = []
+    try:
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                statm = _read("/proc/%s/statm" % d).split()
+                if len(statm) < 2:
+                    continue
+                rss = int(statm[1]) * (os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096) // (1024 ** 2)
+                comm = _read("/proc/%s/comm" % d)
+                if comm:
+                    procs.append((rss, comm.strip(), int(d)))
+            except Exception:  # noqa: BLE001
+                continue
+        procs.sort(reverse=True)
+        out["procs"] = [{"ram": r, "name": n, "pid": i} for r, n, i in procs[:8]]
+        out["proc_count"] = len(procs)
+    except Exception:  # noqa: BLE001
+        out["procs"] = []
+        out["proc_count"] = 0
+
+    return out
+
+
+WEATHER_CACHE = {"at": 0, "data": None}
+
+
+def get_weather():
+    """Погода через open-meteo: без ключа и без регистрации.
+
+    Если сети нет — честно отвечаем offline, интерфейс покажет заглушку,
+    а не выдуманную температуру.
+    """
+    if time.time() - WEATHER_CACHE["at"] < 900 and WEATHER_CACHE["data"]:
+        return WEATHER_CACHE["data"]
+    try:
+        req = urllib.request.Request(
+            "https://api.open-meteo.com/v1/forecast"
+            "?latitude=55.6&longitude=37.8&current=temperature_2m,relative_humidity_2m,"
+            "apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m"
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min"
+            "&timezone=Europe/Moscow&forecast_days=4",
+            headers={"User-Agent": "TactOS/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read().decode())
+        out = {"ok": True, "data": data, "city": "Москва"}
+        WEATHER_CACHE.update({"at": time.time(), "data": out})
+        return out
+    except Exception as e:  # noqa: BLE001
+        old = WEATHER_CACHE.get("data")
+        if old:
+            return dict(old, stale=True)
+        return {"ok": False, "error": str(e), "offline": True}
+
+
 def list_users():
     """Human accounts that can log in (uid >= 1000, real shell).
 
@@ -774,6 +923,16 @@ class Api(BaseHTTPRequestHandler):
             return self._file(os.path.join(WEB_DIR, "lock.html"), "text/html; charset=utf-8")
         if p in ("/update", "/update.html"):
             return self._file(os.path.join(WEB_DIR, "update.html"), "text/html; charset=utf-8")
+        if p in ("/browser", "/browser.html"):
+            return self._file(os.path.join(WEB_DIR, "browser.html"), "text/html; charset=utf-8")
+        # Игры и приложения лежат в подкаталогах — отдаём любой файл из web/,
+        # но только существующий и только внутри каталога оболочки.
+        if p.startswith(("/games/", "/apps/")):
+            rel = _safe_rel(p)
+            if rel:
+                full = os.path.join(WEB_DIR, rel)
+                if os.path.isfile(full):
+                    return self._file(full)
         if p.startswith("/static/"):
             rel = p[len("/static/"):].replace("..", "")
             return self._file(os.path.join(WEB_DIR, rel))
@@ -851,6 +1010,12 @@ class Api(BaseHTTPRequestHandler):
             return self._json({"windows": out})
         if p == "/api/update/check":
             return self._json(check_updates())
+        if p == "/api/system":
+            return self._json(system_stats())
+
+        if p == "/api/weather":
+            return self._json(get_weather())
+
         if p == "/api/version":
             return self._json({"version": _read_version(),
                                "shell": _running_version(),

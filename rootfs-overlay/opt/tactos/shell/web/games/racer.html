@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>TactOS — Гонки 3D</title>
+<style>
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none}
+  html,body{height:100%; margin:0; overflow:hidden; background:#05070c; color:#e8eef7;
+    font-family:"Open Sans","Segoe UI",system-ui,sans-serif}
+  canvas{display:block; width:100%; height:100%; touch-action:none}
+
+  .hud{position:fixed; inset:0; pointer-events:none; padding:16px 20px;
+    display:flex; flex-direction:column}
+
+  .row{display:flex; justify-content:space-between; align-items:flex-start}
+
+  .speedo{text-align:right}
+  .speedo .v{font-size:44px; font-weight:800; letter-spacing:-2px; line-height:1;
+    font-variant-numeric:tabular-nums; text-shadow:0 2px 18px rgba(0,140,255,.6)}
+  .speedo .u{font-size:11px; letter-spacing:2px; color:#7fb0d8; margin-top:2px}
+
+  .metrics{display:flex; flex-direction:column; gap:6px}
+  .pill{background:rgba(10,16,26,.72); backdrop-filter:blur(8px); border-radius:9px;
+    padding:8px 14px; border:1px solid rgba(120,180,255,.18); font-size:13px;
+    font-variant-numeric:tabular-nums; display:flex; gap:10px; align-items:center}
+  .pill .l{color:#7fb0d8; font-size:11px; text-transform:uppercase; letter-spacing:.7px}
+  .pill b{font-size:16px; letter-spacing:-.3px}
+
+  .cen{flex:1 1 auto; display:grid; place-items:center}
+  .msg{text-align:center; background:rgba(8,12,20,.9); backdrop-filter:blur(14px);
+    border:1px solid rgba(120,180,255,.22); border-radius:16px; padding:28px 36px;
+    max-width:420px; pointer-events:auto}
+  .msg h1{margin:0 0 8px; font-size:27px; letter-spacing:-.6px}
+  .msg p{margin:0 0 18px; color:#93a6c0; font-size:13.5px; line-height:1.7}
+  .msg button{height:44px; padding:0 30px; border:0; border-radius:10px;
+    background:linear-gradient(135deg,#1d8cf8,#0b62c9); color:#fff; font-size:15px;
+    font-weight:700; font-family:inherit; cursor:pointer;
+    box-shadow:0 8px 28px rgba(29,140,248,.45)}
+  .msg button:hover{filter:brightness(1.1)}
+  .msg.hide{display:none}
+
+  .keys{margin-top:14px; font-size:11.5px; color:#5d7d9c; line-height:1.8}
+  .keys b{color:#a9c8e6}
+
+  .touch{position:fixed; inset:auto 0 0 0; padding:14px 18px 20px; display:none;
+    justify-content:space-between; pointer-events:none}
+  .touch.on{display:flex}
+  .touch .pad{display:flex; gap:12px; pointer-events:auto}
+  .touch button{width:68px; height:68px; border-radius:50%;
+    background:rgba(20,32,48,.78); border:2px solid rgba(120,180,255,.3);
+    color:#cfe4ff; font-size:24px; backdrop-filter:blur(8px); cursor:pointer;
+    touch-action:manipulation}
+  .touch button:active{background:rgba(29,140,248,.55)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud">
+  <div class="row">
+    <div class="metrics">
+      <div class="pill"><span class="l">Счёт</span><b id="score">0</b></div>
+      <div class="pill"><span class="l">Скорость</span><b id="kmh">0</b></div>
+      <div class="pill"><span class="l">Время</span><b id="time">0</b></div>
+    </div>
+    <div class="speedo">
+      <div class="v" id="spd">0</div>
+      <div class="u">КМ/Ч</div>
+    </div>
+  </div>
+
+  <div class="cen">
+    <div class="msg" id="msg">
+      <h1>Гонки 3D</h1>
+      <p>Уворачивайтесь от машин, набирайте скорость.<br>
+         Чем дольше едете — тем быстрее и опаснее.</p>
+      <button id="go">Поехали</button>
+      <div class="keys">
+        <b>← →</b> руль · <b>↑</b> газ · <b>↓</b> тормоз · <b>P</b> пауза
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="touch" id="touch">
+  <div class="pad">
+    <button data-k="left">◀</button>
+    <button data-k="right">▶</button>
+  </div>
+  <div class="pad">
+    <button data-k="brake">▼</button>
+    <button data-k="gas">▲</button>
+  </div>
+</div>
+
+<script>
+/* ═════════════════════════════ Гонки 3D ═════════════════════════════
+   Перспектива считается вручную: дорога — трапеция, разметка и машины
+   проецируются по формуле 1/z. Никаких библиотек: только canvas 2D,
+   поэтому работает и на слабом железе, и в WebKitGTK. */
+
+const cv = document.getElementById('c');
+const g = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+
+function resize(){
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = Math.round(W * DPR);
+  cv.height = Math.round(H * DPR);
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+
+/* ── состояние игры ── */
+const S = {
+  running: false, paused: false, over: false,
+  speed: 0, maxSpeed: 260,          // км/ч
+  pos: 0,                            // пройденный путь, м
+  playerX: 0,                        // -1 … 1 (доля половины дороги)
+  steer: 0,
+  score: 0,
+  t0: 0,
+  cars: [],                          // {z, x, w, color, speed}
+  lines: 0,
+  roadW: 1,                          // ширина дороги в долях экрана
+  shake: 0,
+};
+
+const COLORS = ['#e0342f','#1d8cf8','#22c55e','#f59e0b','#a855f7','#06b6d4','#ec4899'];
+
+const keys = {};
+addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (e.key === ' ' || e.key === 'Enter'){
+    e.preventDefault();
+    if (S.over || !S.running) start(); else togglePause();
+  }
+  if (e.key === 'p' || e.key === 'P') togglePause();
+  if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) e.preventDefault();
+});
+addEventListener('keyup', e => { keys[e.key] = false; });
+
+document.querySelectorAll('.touch button').forEach(b => {
+  const k = b.dataset.k;
+  const on = e => { e.preventDefault(); keys[k] = true; };
+  const off = e => { e.preventDefault(); keys[k] = false; };
+  b.addEventListener('touchstart', on, {passive:false});
+  b.addEventListener('touchend', off, {passive:false});
+  b.addEventListener('touchcancel', off, {passive:false});
+  b.addEventListener('mousedown', () => keys[k] = true);
+  b.addEventListener('mouseup', () => keys[k] = false);
+});
+
+if ('ontouchstart' in window) document.getElementById('touch').classList.add('on');
+
+const $ = s => document.querySelector(s);
+
+function start(){
+  S.running = true; S.paused = false; S.over = false;
+  S.speed = 0; S.pos = 0; S.playerX = 0; S.steer = 0;
+  S.score = 0; S.t0 = performance.now(); S.cars = []; S.shake = 0;
+  $('#msg').classList.add('hide');
+  spawnCars(5);
+}
+
+function togglePause(){
+  if (!S.running || S.over) return;
+  S.paused = !S.paused;
+  const m = $('#msg');
+  if (S.paused){
+    m.querySelector('h1').textContent = 'Пауза';
+    m.querySelector('p').innerHTML = 'Продолжить — кнопка или P';
+    m.querySelector('button').textContent = 'Продолжить';
+    m.classList.remove('hide');
+  } else {
+    m.classList.add('hide');
+  }
+}
+
+function gameOver(){
+  S.over = true; S.running = false;
+  const t = ((performance.now() - S.t0) / 1000).toFixed(1);
+  const best = +(localStorage.getItem('racer-best') || 0);
+  let extra = '';
+  if (S.score > best){ localStorage.setItem('racer-best', S.score); extra = '<br><b>Новый рекорд!</b>'; }
+  const m = $('#msg');
+  m.querySelector('h1').textContent = 'Авария';
+  m.querySelector('p').innerHTML = 'Счёт: <b>' + S.score + '</b> · ' + t + ' с' + extra;
+  m.querySelector('button').textContent = 'Заново';
+  m.classList.remove('hide');
+  for (let i = 0; i < 26; i++) particles.push({
+    x: W / 2 + (Math.random() - .5) * 120,
+    y: H * .72 + (Math.random() - .5) * 60,
+    vx: (Math.random() - .5) * 9,
+    vy: -Math.random() * 8 - 2,
+    life: 1, c: Math.random() < .5 ? '#ffb347' : '#ff5722'
+  });
+}
+
+/* ── частицы для искр ── */
+const particles = [];
+
+/* ── машины ── */
+function spawnCars(n){
+  for (let i = 0; i < n; i++) addCar();
+}
+/* Машина появляется на горизонте и наплывает. Три полосы, чтобы дорога
+   читалась: берём свободную полосу, а не случайную точку. */
+const LANES = [-0.60, 0, 0.60];
+
+function addCar(){
+  // свободные полосы — те, где в ближних 120 м никого нет
+  const busy = S.cars.filter(c => c.z < 130).map(c => c.lane);
+  const free = [0, 1, 2].filter(i => !busy.includes(i));
+  const lane = free.length ? free[(Math.random() * free.length) | 0]
+                           : (Math.random() * 3) | 0;
+  S.cars.push({
+    z: 190 + Math.random() * 370,      // появляется далеко, наплывает
+    lane,
+    x: LANES[lane] + (Math.random() - .5) * .06,
+    w: .17 + Math.random() * .05,
+    color: COLORS[(Math.random() * COLORS.length) | 0],
+    speed: 45 + Math.random() * 95,    // км/ч, мы догоняем
+  });
+}
+
+/* ── отрисовка неба и дороги ── */
+function drawSky(time){
+  // небо: градиент + солнце на закате
+  const grd = g.createLinearGradient(0, 0, 0, H * .5);
+  grd.addColorStop(0, '#0a1428');
+  grd.addColorStop(.55, '#1a2f52');
+  grd.addColorStop(1, '#4a3a5c');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, W, H * .52);
+
+  // солнце
+  const sx = W * .5, sy = H * .40;
+  const sg = g.createRadialGradient(sx, sy, 4, sx, sy, 120);
+  sg.addColorStop(0, 'rgba(255,210,150,.95)');
+  sg.addColorStop(.4, 'rgba(255,140,80,.35)');
+  sg.addColorStop(1, 'rgba(255,120,60,0)');
+  g.fillStyle = sg;
+  g.beginPath(); g.arc(sx, sy, 120, 0, Math.PI * 2); g.fill();
+
+  // горы
+  g.fillStyle = '#101a2e';
+  g.beginPath();
+  g.moveTo(0, H * .47);
+  for (let x = 0; x <= W; x += W / 14){
+    const h = H * .47 - (Math.sin(x * .0031) * .5 + Math.sin(x * .0077 + 1.3) * .5) * 46 - 12;
+    g.lineTo(x, h);
+  }
+  g.lineTo(W, H * .47); g.closePath(); g.fill();
+}
+
+/* Перспектива.
+   Честная 1/z при 250 км/ч даёт три десятых секунды на реакцию — это не игра,
+   а наказание. Поэтому глубина сжата степенной кривой: дальние дистанции
+   «съедаются», ближние растягиваются. Дорога по-прежнему сходится к горизонту,
+   но машина на 200 м уже видна как машина, а не как пиксель у линии горизонта. */
+const Z_FAR = 620;
+
+function project(z){
+  const horizon = H * 0.47;
+  const t = Math.pow(Math.max(0, 1 - z / Z_FAR), 2.2);
+  return { y: horizon + t * (H - horizon), t, horizon };
+}
+
+function drawRoad(){
+  const horizon = H * .47;
+  const roadBottom = W * .96;
+  const roadTop = W * .05;
+
+  // земля
+  g.fillStyle = '#0a1019';
+  g.fillRect(0, horizon, W, H - horizon);
+
+  // дорога трапецией
+  g.beginPath();
+  g.moveTo(W / 2 - roadTop, horizon);
+  g.lineTo(W / 2 + roadTop, horizon);
+  g.lineTo(W / 2 + roadBottom / 2, H);
+  g.lineTo(W / 2 - roadBottom / 2, H);
+  g.closePath();
+  const rg = g.createLinearGradient(0, horizon, 0, H);
+  rg.addColorStop(0, '#1b222e');
+  rg.addColorStop(1, '#232c3a');
+  g.fillStyle = rg;
+  g.fill();
+
+  // обочины
+  g.beginPath();
+  g.moveTo(W / 2 - roadTop, horizon);
+  g.lineTo(W / 2 - roadTop - 3, horizon);
+  g.lineTo(W / 2 - roadBottom / 2 - 20, H);
+  g.lineTo(W / 2 - roadBottom / 2, H);
+  g.closePath();
+  g.fillStyle = '#2d3849'; g.fill();
+  g.beginPath();
+  g.moveTo(W / 2 + roadTop, horizon);
+  g.lineTo(W / 2 + roadTop + 3, horizon);
+  g.lineTo(W / 2 + roadBottom / 2 + 20, H);
+  g.lineTo(W / 2 + roadBottom / 2, H);
+  g.closePath();
+  g.fill();
+
+  // разметка: пунктир, бегущий навстречу
+  const phase = (S.pos % 46) / 46;
+  for (let i = 0; i < 16; i++){
+    const z1 = 10 + i * 46 + phase * 46;
+    const z2 = z1 + 22;
+    const p1 = project(z1), p2 = project(z2);
+    if (p1.t <= 0.01 || p2.t <= 0.01) continue;
+    const half1 = (roadTop + (roadBottom - roadTop) * p1.t) * .012;
+    const half2 = (roadTop + (roadBottom - roadTop) * p2.t) * .012;
+    g.beginPath();
+    g.moveTo(W / 2 - half1, p1.y);
+    g.lineTo(W / 2 + half1, p1.y);
+    g.lineTo(W / 2 + half2, p2.y);
+    g.lineTo(W / 2 - half2, p2.y);
+    g.closePath();
+    g.fillStyle = 'rgba(220,235,255,' + Math.max(0, .8 - i * .048) + ')';
+    g.fill();
+  }
+
+  // края дороги
+  g.strokeStyle = 'rgba(120,180,255,.25)';
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(W / 2 - roadTop, horizon); g.lineTo(W / 2 - roadBottom / 2, H);
+  g.moveTo(W / 2 + roadTop, horizon); g.lineTo(W / 2 + roadBottom / 2, H);
+  g.stroke();
+}
+
+/* ── отрисовка машины ── */
+function drawCar(x, y, w, h, color, isPlayer){
+  const r = Math.max(2, w * .18);
+  // тень
+  g.fillStyle = 'rgba(0,0,0,.45)';
+  g.beginPath();
+  g.ellipse(x, y + h * .5, w * .56, h * .16, 0, 0, Math.PI * 2);
+  g.fill();
+
+  // корпус
+  const grd = g.createLinearGradient(x - w / 2, y, x + w / 2, y);
+  grd.addColorStop(0, shade(color, -.35));
+  grd.addColorStop(.5, color);
+  grd.addColorStop(1, shade(color, -.25));
+  g.fillStyle = grd;
+  roundRect(x - w / 2, y - h / 2, w, h, r);
+  g.fill();
+
+  // лобовое
+  g.fillStyle = 'rgba(180,220,255,.5)';
+  roundRect(x - w * .33, y - h * .30, w * .66, h * .26, r * .6);
+  g.fill();
+
+  // фары / стопы
+  if (isPlayer){
+    g.fillStyle = '#fff6cf';
+    g.beginPath(); g.ellipse(x - w * .34, y - h * .40, w * .10, h * .06, 0, 0, 7); g.fill();
+    g.beginPath(); g.ellipse(x + w * .34, y - h * .40, w * .10, h * .06, 0, 0, 7); g.fill();
+  } else {
+    g.fillStyle = '#ff5544';
+    g.beginPath(); g.ellipse(x - w * .32, y + h * .34, w * .09, h * .06, 0, 0, 7); g.fill();
+    g.beginPath(); g.ellipse(x + w * .32, y + h * .34, w * .09, h * .06, 0, 0, 7); g.fill();
+  }
+}
+
+function roundRect(x, y, w, h, r){
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+function shade(hex, amt){
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) & 255, gr = (n >> 8) & 255, b = n & 255;
+  r = Math.max(0, Math.min(255, r + r * amt));
+  gr = Math.max(0, Math.min(255, gr + gr * amt));
+  b = Math.max(0, Math.min(255, b + b * amt));
+  return 'rgb(' + (r | 0) + ',' + (gr | 0) + ',' + (b | 0) + ')';
+}
+
+/* ── главный цикл ── */
+let last = 0;
+
+function tick(now){
+  if (!last) last = now;
+  const dt = Math.min(64, now - last) / 1000;
+  last = now;
+
+  if (S.running && !S.paused){
+    update(dt);
+  }
+
+  render(now);
+  requestAnimationFrame(tick);
+}
+
+function update(dt){
+  // газ и тормоз
+  const gas = keys['ArrowUp'] || keys['gas'] || keys['w'] || keys['W'];
+  const brake = keys['ArrowDown'] || keys['brake'] || keys['s'] || keys['S'];
+
+  if (gas) S.speed += 95 * dt;
+  else if (brake) S.speed -= 170 * dt;
+  else S.speed -= 34 * dt;
+  S.speed = Math.max(0, Math.min(S.maxSpeed, S.speed));
+
+  // руль
+  const left = keys['ArrowLeft'] || keys['left'] || keys['a'] || keys['A'];
+  const right = keys['ArrowRight'] || keys['right'] || keys['d'] || keys['D'];
+  const steerTarget = (right ? 1 : 0) - (left ? 1 : 0);
+  S.steer += (steerTarget - S.steer) * Math.min(1, dt * 9);
+
+  const kmh = S.speed;
+  S.playerX += S.steer * dt * (0.55 + kmh / S.maxSpeed * 0.75);
+  S.playerX = Math.max(-.92, Math.min(.92, S.playerX));
+
+  // дистанция
+  S.pos += (kmh / 3.6) * dt;
+
+  // счёт
+  S.score += Math.round(kmh * dt * 0.35);
+
+  // машины приближаются
+  for (let i = S.cars.length - 1; i >= 0; i--){
+    const c = S.cars[i];
+    c.zPrev = c.z;
+    c.z -= ((kmh - c.speed) / 3.6) * dt;
+    /* Столкновение проверяем на интервале, а не в одной точке: на 250 км/ч
+       машина пролетает 70 м за кадр, и проверка «z < 22» просто перескакивала
+       зону контакта. Запоминаем z ДО сдвига, чтобы поймать пересечение. */
+    if (c.zPrev > 22 && c.z <= 22){
+      if (Math.abs(c.x - S.playerX) < (c.w + .17) * .58){
+        S.shake = 26;
+        gameOver();
+        return;
+      }
+      S.score += 25;
+    }
+    // полностью ушла за камеру — убираем и зовём следующую
+    if (c.z < -10){
+      S.cars.splice(i, 1);
+      addCar();
+    }
+  }
+
+  // подсыпаем машины
+  if (S.cars.length < 8) addCar();
+
+  // с ростом счёта растёт предел скорости
+  S.maxSpeed = 260 + Math.min(120, S.score / 900);
+
+  // HUD
+  $('#score').textContent = S.score;
+  $('#kmh').textContent = Math.round(kmh);
+  $('#time').textContent = ((performance.now() - S.t0) / 1000).toFixed(0);
+}
+
+function render(now){
+  g.save();
+  if (S.shake > 0){
+    g.translate((Math.random() - .5) * S.shake, (Math.random() - .5) * S.shake);
+    S.shake *= 0.9;
+  }
+
+  drawSky(now);
+  drawRoad();
+
+  const horizon = H * .47;
+  const roadBottom = W * .96;
+
+  // сортируем машины по дальности: дальние раньше
+  const sorted = S.cars.slice().sort((a, b) => b.z - a.z);
+
+  sorted.forEach(c => {
+    const p = project(c.z);
+    if (p.t <= 0.002) return;
+    const roadHalf = (W * .045 + (roadBottom - W * .045) * p.t) / 2;
+    const cx = W / 2 + c.x * roadHalf;
+    const cw = c.w * roadHalf * 1.25;
+    const chh = cw * 0.62;
+    const fade = Math.min(1, p.t * 12);
+    g.globalAlpha = fade;
+    drawCar(cx, p.y, cw, chh, c.color, false);
+    g.globalAlpha = 1;
+  });
+
+  // машина игрока
+  if (!S.over){
+    const py = H * .88;
+    const pw = Math.min(W * .21, 175);
+    drawCar(W / 2 + S.playerX * W * .34, py, pw, pw * .58, '#1d8cf8', true);
+  }
+
+  // искры
+  particles.forEach((p, i) => {
+    p.x += p.vx; p.y += p.vy; p.vy += .3; p.life -= .016;
+    if (p.life <= 0){ particles.splice(i, 1); return; }
+    g.globalAlpha = Math.max(0, p.life);
+    g.fillStyle = p.c;
+    g.beginPath(); g.arc(p.x, p.y, 3 * p.life + 1, 0, 7); g.fill();
+    g.globalAlpha = 1;
+  });
+
+  // виньетка
+  const vg = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35,
+                                     W / 2, H / 2, Math.max(W, H) * .72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,.55)');
+  g.fillStyle = vg;
+  g.fillRect(0, 0, W, H);
+
+  // спидометр-цифра
+  $('#spd').textContent = Math.round(S.speed);
+
+  g.restore();
+}
+
+/* ── старт ── */
+$('#go').addEventListener('click', () => {
+  if (S.paused){ togglePause(); return; }
+  start();
+});
+
+resize();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
