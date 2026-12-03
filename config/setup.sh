@@ -199,51 +199,6 @@ EOF
 chmod 755 /home/touch/.xinitrc /home/touch/.xsession
 chown touch:touch /home/touch/.xinitrc /home/touch/.xsession
 
-# ---------------------------------------------------------------- plymouth
-# Загрузочная заставка: тёмный экран, логотип TactOS, прогресс-бар с процентами.
-if command -v plymouth-set-default-theme >/dev/null; then
-  plymouth-set-default-theme -R tactos >/dev/null 2>&1 || \
-    plymouth-set-default-theme tactos >/dev/null 2>&1 || true
-  # тема должна попасть в initramfs, иначе первые секунды загрузки — текстовые
-  if [ -f /etc/initramfs-tools/conf.d/tactos-theme.conf ]; then
-    :
-  else
-    mkdir -p /etc/initramfs-tools/conf.d
-    printf 'FRAMEBUFFER=y\n' > /etc/initramfs-tools/conf.d/tactos-splash.conf
-  fi
-  # убрать текстовый мусор с консоли: только заставка, без ядерных сообщений
-  printf 'quiet splash loglevel=3 vt.global_cursor_default=0\n' \
-    > /etc/kernel/cmdline 2>/dev/null || true
-
-  # Plymouth рисует текст через label-freetype, а тот ищет шрифт через
-  # fc-match и /usr/share/fonts/plymouth/. В минимальной системе туда ничего
-  # не установлено — кладём собственные Open Sans, иначе проценты и строка
-  # состояния просто не появятся.
-  if command -v fc-match >/dev/null 2>&1; then
-    mkdir -p /usr/share/fonts/plymouth
-    for f in OpenSans-Regular.ttf OpenSans-Bold.ttf; do
-      src="/usr/share/plymouth/themes/tactos/$f"
-      [ -f "$src" ] && cp -f "$src" "/usr/share/fonts/plymouth/$f"
-    done
-    cp -f /usr/share/plymouth/themes/tactos/OpenSans-Regular.ttf \
-          /usr/share/fonts/Plymouth.ttf 2>/dev/null || true
-    if [ -d /etc/fonts ]; then
-      mkdir -p /etc/fonts/conf.d
-      cat > /etc/fonts/conf.d/99-plymouth-tactos.conf <<'FONTCONF'
-<?xml version="1.0"?>
-<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-<fontconfig>
-  <alias><family>Sans</family><prefer><family>Open Sans</family></prefer></alias>
-  <alias><family>monospace</family><prefer><family>Open Sans</family></prefer></alias>
-</fontconfig>
-FONTCONF
-    fi
-    fc-cache -f >/dev/null 2>&1 || true
-  fi
-
-  update-initramfs -u >/dev/null 2>&1 || true
-fi
-
 # Allow the unprivileged console user to start X. Without this Xorg refuses:
 # "Only console users are allowed to run the X server".
 mkdir -p /etc/X11
@@ -368,6 +323,68 @@ systemctl disable apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || tru
 # ---------------------------------------------------------------- overlay files
 cp -a "$OVERLAY"/. /
 chmod 755 /usr/local/bin/tactos-*
+
+# ---------------------------------------------------------------- plymouth
+# Загрузочная заставка: тёмный экран, логотип TactOS, прогресс-бар с процентами.
+if command -v plymouth-set-default-theme >/dev/null; then
+  plymouth-set-default-theme -R tactos >/dev/null 2>&1 || \
+    plymouth-set-default-theme tactos >/dev/null 2>&1 || true
+  # тема должна попасть в initramfs, иначе первые секунды загрузки — текстовые
+  if [ -f /etc/initramfs-tools/conf.d/tactos-theme.conf ]; then
+    :
+  else
+    mkdir -p /etc/initramfs-tools/conf.d
+    printf 'FRAMEBUFFER=y\n' > /etc/initramfs-tools/conf.d/tactos-splash.conf
+  fi
+  # убрать текстовый мусор с консоли: только заставка, без ядерных сообщений
+  printf 'quiet splash loglevel=3 vt.global_cursor_default=0\n' \
+    > /etc/kernel/cmdline 2>/dev/null || true
+
+  # Plymouth рисует текст через label-freetype, а тот ищет шрифт через
+  # fc-match и /usr/share/fonts/plymouth/. В минимальной системе туда ничего
+  # не установлено — кладём собственные Open Sans, иначе проценты и строка
+  # состояния просто не появятся.
+  if command -v fc-match >/dev/null 2>&1; then
+    mkdir -p /usr/share/fonts/plymouth
+    for f in OpenSans-Regular.ttf OpenSans-Bold.ttf; do
+      src="/usr/share/plymouth/themes/tactos/$f"
+      [ -f "$src" ] && cp -f "$src" "/usr/share/fonts/plymouth/$f"
+    done
+    cp -f /usr/share/plymouth/themes/tactos/OpenSans-Regular.ttf \
+          /usr/share/fonts/Plymouth.ttf 2>/dev/null || true
+    if [ -d /etc/fonts ]; then
+      mkdir -p /etc/fonts/conf.d
+      # 10-… — алиасы (Sans/monospace -> Open Sans),
+      # 99-… — сам Open Sans делаем шрифтом по умолчанию. Это важно: хук
+      # initramfs копирует в образ ровно один шрифт — тот, что вернёт fc-match.
+      cat > /etc/fonts/conf.d/10-plymouth-tactos.conf <<'FONTCONF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <alias><family>Sans</family><prefer><family>Open Sans</family></prefer></alias>
+  <alias><family>sans-serif</family><prefer><family>Open Sans</family></prefer></alias>
+  <alias><family>monospace</family><prefer><family>Open Sans</family></prefer></alias>
+</fontconfig>
+FONTCONF
+      cat > /etc/fonts/conf.d/99-plymouth-tactos-default.conf <<'FONTCONF2'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <match target="pattern">
+    <edit name="family" mode="prepend" binding="strong"><string>Open Sans</string></edit>
+  </match>
+</fontconfig>
+FONTCONF2
+    fi
+    fc-cache -f >/dev/null 2>&1 || true
+    # проверка: если fc-match не вернул Open Sans, заставка останется без текста
+    DEFAULT_FONT=$(fc-match -f '%{file}' 2>/dev/null)
+    echo "  plymouth: шрифт по умолчанию -> $DEFAULT_FONT"
+  fi
+
+  update-initramfs -u >/dev/null 2>&1 || true
+fi
+
 chmod 644 /opt/tactos/tools/*.py 2>/dev/null || true
 chmod 755 /opt/tactos/tools/*.py
 chown -R touch:touch /home/touch

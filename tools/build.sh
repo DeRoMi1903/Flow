@@ -83,6 +83,32 @@ for f in usr/bin/Xorg usr/bin/openbox opt/tactos/tools/server.py \
     exit 1
   fi
 done
+
+# Заставка должна не просто лежать, а быть рабочей: тема выбрана, картинки
+# на месте, шрифт для процентов установлен (Plymouth рисует текст через
+# label-freetype, и без шрифта молча остаётся без надписей).
+if [ -f "$CHROOT/usr/bin/plymouth" ]; then
+  for f in usr/share/plymouth/themes/tactos/tactos.plymouth \
+           usr/share/plymouth/themes/tactos/tactos.script \
+           usr/share/plymouth/themes/tactos/frames/frame-24.png \
+           usr/share/fonts/plymouth/OpenSans-Regular.ttf; do
+    if [ ! -e "$CHROOT/$f" ]; then
+      echo "FATAL: заставка неполная — нет /$f" >&2
+      exit 1
+    fi
+  done
+  THEME=$(cat "$CHROOT/etc/plymouth/plymouthd.conf" 2>/dev/null | sed -n 's/^Theme=//p')
+  if [ "$THEME" != "tactos" ]; then
+    echo "FATAL: тема Plymouth не tactos, а '$THEME' — заставка не появится" >&2
+    exit 1
+  fi
+  FONT=$(chroot "$CHROOT" fc-match -f '%{file}' 2>/dev/null || true)
+  case "$FONT" in
+    *OpenSans*) : ;;
+    *) echo "WARN: шрифт по умолчанию — $FONT, проценты могут не отрисоваться" >&2 ;;
+  esac
+  echo "  заставка: тема tactos, шрифт $FONT"
+fi
 # live-boot + live-config provide the Debian live system
 chroot "$CHROOT" apt-get install -y -q live-boot live-config live-config-systemd \
   || { chroot "$CHROOT" apt-get update -q && \
