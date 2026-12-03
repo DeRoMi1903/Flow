@@ -395,10 +395,9 @@ systemctl enable cups        >/dev/null 2>&1 || true
 systemctl enable tactos.service >/dev/null 2>&1 || true
 systemctl enable actdbus.service >/dev/null 2>&1 || true
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true
-systemctl enable tactos-session.service >/dev/null 2>&1 || true
-# Сторож: если экран входа не появится за 90 секунд, он скажет об этом
-# на экране, а не оставит неподвижную заставку.
-systemctl enable tactos-watchdog.service >/dev/null 2>&1 || true
+# tactos-session.service и tactos-watchdog.service лежат в rootfs-overlay:
+# включать их здесь бессмысленно, файлов ещё нет. Ссылки автозапуска
+# создаются в самом конце скрипта, после копирования overlay.
 
 # Plymouth тянется почти каждым юнитом графической загрузки. Если он есть,
 # но не работает (нет KMS, занят консольный вывод), его юниты должны просто
@@ -419,6 +418,30 @@ systemctl disable apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || tru
 
 # ---------------------------------------------------------------- overlay files
 cp -a "$OVERLAY"/. /
+
+# --- включение служб из overlay ---------------------------------------------
+# Здесь и только здесь: юниты только что появились на своих местах.
+# Раньше enable стоял до копирования и молча не срабатывал — из-за этого
+# в build-20 сеанс не запускался вообще: юнит существовал, но не был включён.
+# Ошибку глотало «|| true», и сборка выглядела успешной.
+for unit in tactos-session.service tactos-watchdog.service; do
+    if [ ! -f "/etc/systemd/system/$unit" ]; then
+        echo "FATAL: юнит $unit не попал в систему" >&2
+        exit 1
+    fi
+    systemctl enable "$unit" >/dev/null 2>&1 || true
+    if [ ! -L "/etc/systemd/system/multi-user.target.wants/$unit" ]; then
+        # systemctl в chroot иногда не может создать ссылку — делаем это сами.
+        mkdir -p /etc/systemd/system/multi-user.target.wants
+        ln -sf "/etc/systemd/system/$unit" \
+               "/etc/systemd/system/multi-user.target.wants/$unit"
+    fi
+    if [ ! -L "/etc/systemd/system/multi-user.target.wants/$unit" ]; then
+        echo "FATAL: не удалось включить $unit" >&2
+        exit 1
+    fi
+done
+systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 chmod 755 /usr/local/bin/tactos-*
 
 # ---------------------------------------------------------------- plymouth

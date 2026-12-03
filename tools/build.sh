@@ -104,6 +104,16 @@ for u in touch user; do
   fi
 done
 
+# Юнит сеанса должен быть ВКЛЮЧЁН, а не просто существовать. Именно на этом
+# сломался build-20: файл лежал на месте, ссылки автозапуска не было, и
+# система доходила до multi-user с голым экраном.
+for unit in tactos-session.service tactos-watchdog.service; do
+  if [ ! -L "$CHROOT/etc/systemd/system/multi-user.target.wants/$unit" ]; then
+    echo "FATAL: $unit существует, но не включён — сеанс не запустится" >&2
+    exit 1
+  fi
+done
+
 # Сеанс должен запускаться systemd, а не логин-скриптом удалённого пользователя
 if [ ! -x "$CHROOT/usr/local/bin/tactos-launch" ]; then
   echo "FATAL: tactos-launch не исполняемый — рабочий стол не запустится" >&2
