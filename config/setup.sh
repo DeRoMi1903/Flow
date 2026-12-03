@@ -53,7 +53,7 @@ apt-get update -q
 CORE_PKGS=(
   ca-certificates curl wget less nano htop file unzip zip rsync usbutils
   pciutils kmod udev uuid-runtime
-  dbus dbus-x11 polkitd pkexec sudo plymouth plymouth-themes plymouth-label
+  dbus dbus-x11 polkitd pkexec sudo
   locales tzdata console-setup kbd
   network-manager wpasupplicant rfkill iproute2 isc-dhcp-client
   ntfs-3g exfatprogs dosfstools udisks2 gvfs gvfs-backends
@@ -84,6 +84,7 @@ EXTRA_PKGS=(
   cups-filters system-config-printer-udev
   firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211
   firmware-misc-nonfree firmware-amd-graphics firmware-linux-free
+  plymouth plymouth-themes plymouth-label plymouth-x11
 )
 apt-get install -y -q "${CORE_PKGS[@]}"
 apt-get install -y -q "${EXTRA_PKGS[@]}" || echo "WARN: часть доп. пакетов недоступна (не критично)"
