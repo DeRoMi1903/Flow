@@ -11,8 +11,10 @@ echo "=== сеанс $(date '+%Y-%m-%d %H:%M:%S') ==="
 
 export DISPLAY=:0
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# Keep a trace of the session: when the shell fails to appear this file says why.
-exec > >(tee -a /tmp/tactos-session.log) 2>&1
+# Журнал уже перенаправлен выше (блок TACTOS_LOGGED). Второй `exec tee` здесь
+# был ошибкой: он создавал ДВА процесса tee на один лог, и при выходе из сеанса
+# скрипт ждал закрытия собственного пайпа. startx считал сеанс упавшим и
+# запускал X заново — снаружи это выглядело как чёрный экран после входа.
 export XDG_RUNTIME_DIR=/run/user/$(id -u)   # 0 для root, uid пользователя после входа
 [ -d "$XDG_RUNTIME_DIR" ] || { mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"; }
 
@@ -77,8 +79,34 @@ if [ -e /etc/tactos-installed ] && [ ! -e /etc/tactos-skip-greeter ] \
     if /usr/local/bin/tactos-greeter; then
         WHO="$(cat /run/tactos/session-user 2>/dev/null || true)"
         if [ -n "$WHO" ] && getent passwd "$WHO" >/dev/null 2>&1; then
+            # --- доступ к X для пользователя ---------------------------------
+            # X запущен через startx от root, и его cookie авторизации лежат
+            # в /root/.serverauth.*. После смены пользователя процесс не может
+            # прочитать этот файл — подключение к дисплею отклоняется, окно не
+            # создаётся, и человек видит ЧЁРНЫЙ ЭКРАН вместо рабочего стола.
+            #
+            # Две вещи разом: кладём копию cookie туда, куда пользователь
+            # имеет доступ, и разрешаем ему подключаться к этому дисплею.
+            if [ -n "${XAUTHORITY:-}" ] && [ -r "${XAUTHORITY}" ]; then
+                NEWXA="/run/tactos/xauth-$WHO"
+                mkdir -p /run/tactos
+                cp -f "$XAUTHORITY" "$NEWXA" 2>/dev/null && \
+                    chown "$WHO:$(id -g "$WHO")" "$NEWXA" 2>/dev/null && \
+                    chmod 600 "$NEWXA" 2>/dev/null && export XAUTHORITY="$NEWXA"
+            fi
+            # без xhost доступ к X по-прежнему закрыт, даже с cookie:
+            # на некоторых сборках мит-куки привязаны к uid
+            command -v xhost >/dev/null && xhost +SI:localuser:"$WHO" >/dev/null 2>&1 || true
+
             export TACTOS_SESSION_AS_USER=1
             export TACTOS_USER="$WHO"
+            export XDG_RUNTIME_DIR="/run/user/$(id -u "$WHO")"
+            mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+            chown "$WHO:$(id -g "$WHO")" "$XDG_RUNTIME_DIR" 2>/dev/null || true
+            chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+            echo "TactOS: сеанс переходит пользователю $WHO (XAUTHORITY=${XAUTHORITY:-нет})" \
+                >> /tmp/tactos-session.log
             exec setpriv --reuid="$WHO" --regid="$(id -g "$WHO")" \
                  --init-groups /usr/local/bin/tactos-session
         fi
@@ -90,6 +118,22 @@ fi
 ( sleep 6; /usr/local/bin/tactos-firstboot ) &
 
 rm -f /tmp/tactos-session-end
+
+# Экран запуска: между входом и первым кадром оболочки проходит несколько
+# секунд. Раньше это был просто чёрный экран — понять, работает система или
+# умерла, было нельзя. Теперь видно кольцо, подпись шага и что оно живое.
+# Окно закрывается само, когда оболочка записывает /tmp/tactos-ui-ready.
+rm -f /tmp/tactos-ui-ready
+if [ -x /usr/local/bin/tactos-splash ]; then
+    /usr/local/bin/tactos-splash >>/tmp/tactos-splash.log 2>&1 &
+    SPLASH_PID=$!
+else
+    SPLASH_PID=""
+fi
+
+# страховка: если движок не стартовал, экран запуска не должен висеть вечно
+( sleep 50; kill "$SPLASH_PID" 2>/dev/null || true ) &
+
 # engine loop: restart UI if it ever crashes; exit to console on logout
 FAILS=0
 while [ ! -f /tmp/tactos-session-end ]; do

@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+# Flow — экран запуска сеанса.
+#
+# Зачем: между входом и рабочим столом есть несколько секунд (а на медленном
+# диске — больше), когда X уже есть, а окно оболочки ещё не показано. Раньше
+# это был чёрный экран, и понять, работает система или повисла, было нельзя.
+#
+# Здесь рисуется окно с логотипом, кольцом и короткой подписью текущего шага.
+# Оно живёт поверх всего, не забирает фокус и закрывается само, как только
+# оболочка прислала сигнал готовности через /tmp/tactos-ui-ready.
+#
+# Если что-то пошло не так, надпись меняется на честную: «долго не отвечает» —
+# и человек знает, что ждать уже нечего.
+import os
+import sys
+import time
+import threading
+
+STEPS = [
+    (0, "Готовим рабочий стол…"),
+    (3, "Запускаем оболочку…"),
+    (9, "Загружаем интерфейс…"),
+    (20, "Почти готово…"),
+]
+
+READY_FILE = "/tmp/tactos-ui-ready"
+MAX_WAIT = 45          # дольше — считаем, что что-то не так
+SLOW_AFTER = 30
+
+
+def log(msg):
+    try:
+        with open("/tmp/tactos-splash.log", "a") as f:
+            f.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
+    except OSError:
+        pass
+
+
+def main():
+    dis = os.environ.get("DISPLAY")
+    if not dis:
+        sys.exit("no display")
+
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+
+    css = b"""
+    window { background: #0d0f14; }
+    label.step { color: #9aa3b2; font-family: sans-serif; font-size: 15px; }
+    label.err  { color: #e0a0a0; font-family: sans-serif; font-size: 15px; }
+    """
+    prov = Gtk.CssProvider()
+    try:
+        prov.load_from_data(css)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), prov,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    except Exception:  # noqa: BLE001
+        pass
+
+    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    win.set_title("Flow")
+    win.set_decorated(False)
+    win.set_skip_taskbar_hint(True)
+    win.set_skip_pager_hint(True)
+    win.set_keep_above(True)
+    win.set_app_paintable(True)
+    win.move(0, 0)
+
+    # Размер — весь экран. Так окно оболочки при запуске не «мигает» сменой
+    # размеров, а прогресс виден целиком.
+    screen = Gdk.Screen.get_default()
+    w = screen.get_width() if screen else 1024
+    h = screen.get_height() if screen else 768
+    win.resize(w, h)
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=22)
+
+    # лого: тот же знак, что в Пуске и на заставке загрузки
+    logo_path = "/opt/tactos/shell/web/assets/logo-256.png"
+    if os.path.exists(logo_path):
+        try:
+            # set_pixel_size у Gtk.Image в этой сборке не масштабирует
+            # картинку, загруженную с диска, — она рисовалась в полный рост
+            # и занимала пол-экрана. Масштабируем пиксбуф явно.
+            from gi.repository import GdkPixbuf
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                logo_path, 88, 88, True)
+            pix = Gtk.Image.new_from_pixbuf(pb)
+            box.pack_start(pix, False, False, 0)
+        except Exception:  # noqa: BLE001
+            pass
+    box.set_valign(Gtk.Align.CENTER)
+    box.set_halign(Gtk.Align.CENTER)
+
+    # --- кольцо ---
+    area = Gtk.DrawingArea()
+    area.set_size_request(150, 150)
+
+    state = {"frac": 0.0, "spin": 0.0}
+
+    def on_draw(widget, cr):
+        side = min(widget.get_allocated_width(), widget.get_allocated_height())
+        cx = widget.get_allocated_width() / 2
+        cy = widget.get_allocated_height() / 2
+        r = side * 0.36
+        lw = max(6.0, side * 0.055)
+
+        # фон кольца
+        cr.set_line_width(lw)
+        cr.set_source_rgb(0.11, 0.12, 0.15)
+        cr.arc(cx, cy, r, 0, 6.2832)
+        cr.stroke()
+
+        # заполнение
+        cr.set_line_cap(1)  # round
+        cr.set_source_rgb(0.16, 0.78, 0.92)
+        cr.arc(cx, cy, r, -1.5708, -1.5708 + 6.2832 * state["frac"])
+        cr.stroke()
+
+        # бегущая точка, пока процент не растёт — признак «живой»
+        if state["frac"] < 0.99:
+            a = state["spin"]
+            cr.set_source_rgba(0.55, 0.85, 0.97, 0.9)
+            cr.arc(cx + r * 0.98 * __import__("math").cos(a),
+                   cy + r * 0.98 * __import__("math").sin(a), lw * 0.32, 0, 6.2832)
+            cr.fill()
+        return False
+
+    area.connect("draw", on_draw)
+    box.pack_start(area, False, False, 0)
+
+    label = Gtk.Label(label=STEPS[0][1])
+    label.get_style_context().add_class("step")
+    box.pack_start(label, False, False, 0)
+
+    win.add(box)
+    win.realize()
+    win.show_all()
+
+    t0 = time.time()
+    done = {"v": False}
+    frac = {"v": 0.0}
+
+    def tick():
+        el = time.time() - t0
+        # Появление файла готовности — единственный честный признак, что
+        # оболочка готова. Всё остальное — догадки по времени.
+        if os.path.exists(READY_FILE) or el > MAX_WAIT:
+            if not done["v"]:
+                done["v"] = True
+                if os.path.exists(READY_FILE):
+                    log("интерфейс готов за %.1f с" % el)
+                else:
+                    log("интерфейс не ответил за %.0f с" % el)
+            Gtk.main_quit()
+            return False
+
+        # процент растёт по времени, но не доходит до конца до готовности
+        target = min(0.92, el / 14.0)
+        if target > frac["v"]:
+            frac["v"] = min(target, frac["v"] + 0.02)
+        state["frac"] = frac["v"]
+        state["spin"] = el * 3.0
+
+        # подпись шага
+        cur = STEPS[0][1]
+        for after, text in STEPS:
+            if el >= after:
+                cur = text
+        if el >= SLOW_AFTER:
+            cur = "Дольше обычного — ждём ещё немного…"
+            label.get_style_context().add_class("err")
+        label.set_text(cur)
+
+        area.queue_draw()
+        return True
+
+    GLib.timeout_add(80, tick)
+    Gtk.main()
+
+    try:
+        win.destroy()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+if __name__ == "__main__":
+    main()

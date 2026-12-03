@@ -48,12 +48,22 @@ done
 
 # Bring X up; if it fails there is no desktop to fall back to, so say why on the
 # console instead of returning to a bare prompt.
-if ! startx /usr/local/bin/tactos-session -- :0 vt1 -keeptty -nolisten tcp; then
+# Сеанс запускается один раз. Раньше здесь стоял автоматический повтор: если
+# startx возвращался, X поднимался заново — и человек видел не сообщение, а
+# чёрный экран, сменяющийся новой порцией лога X. Ошибка не исчезала от
+# перезапуска, а понять по экрану, что происходит, было нельзя.
+startx /usr/local/bin/tactos-session -- :0 vt1 -keeptty -nolisten tcp
+rc=$?
+if [ "$rc" -ne 0 ]; then
     # Одна строка вместо простыни. Подробности — в журналах, путь к ним
     # печатается здесь же, но без «страшного» оформления: экран загрузки
     # не должен выглядеть как отчёт об аварии.
+    clear 2>/dev/null || true
     echo
-    echo "  TactOS: графика не поднялась, повтор — tactos-launch"
-    echo "  журналы: /var/log/Xorg.0.log  /tmp/tactos-session.log"
+    echo "  Flow: графика остановилась (код $rc)."
+    echo "  Журналы: /var/log/Xorg.0.log  /tmp/tactos-session.log  /tmp/tactos-engine.log"
+    echo
+    echo "  Перезапустить: tactos-launch"
+    echo "  Перезагрузить:  reboot"
     echo
 fi

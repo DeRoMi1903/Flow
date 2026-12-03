@@ -33,6 +33,14 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
         ok=1
         break
     fi
+    # Сеанс ещё стартует — это не поломка, а обычная работа.
+    # Пока служба в состоянии activating/active, ждём дальше: на медленном
+    # диске X поднимается дольше, и раньше сторож успевал выдать ложную
+    # тревогу прямо перед появлением экрана входа.
+    ST="$(systemctl is-active tactos-session.service 2>/dev/null || echo unknown)"
+    if [ "$ST" != "activating" ] && [ "$ST" != "active" ]; then
+        break
+    fi
     sleep 2
 done
 
@@ -73,11 +81,29 @@ msg="TactOS: оболочка не запустилась.
 Если консоль открылась — команда: tactos-launch"
 
 # Пишем в tty1 и переключаемся туда, ПОДАВИВ предварительно X/plymouth.
-echo "$msg" > /dev/tty1 2>/dev/null || true
+#
+# Кракозябры на экране были из-за прямой записи UTF-8 в tty: консоль в этот
+# момент ещё не переключена на UTF-8, и каждая русская буква превращалась в
+# набор символов. Настраиваем locale консоли и, если iconv доступен,
+# прогоняем текст через него — тогда даже на «сырой» консоли читаемо.
+if command -v unicode_start >/dev/null 2>&1; then
+    unicode_start >/dev/null 2>&1 || true
+fi
+if command -v iconv >/dev/null 2>&1; then
+    printf '%s\n' "$msg" | iconv -f UTF-8 -t UTF-8//TRANSLIT > /dev/tty1 2>/dev/null \
+        || printf '%s\n' "$msg" > /dev/tty1 2>/dev/null || true
+else
+    printf '%s\n' "$msg" > /dev/tty1 2>/dev/null || true
+fi
 if command -v chvt >/dev/null; then
     chvt 1 2>/dev/null || true
 fi
 
 # Дублируем в журнал: если tty1 занят чем-то другим, останется след.
+#
+# Выходим с 0: сторож свою работу сделал — показал причину. Ненулевой код
+# заставлял systemd напечатать «[FAILED] Failed to start ...» поверх того же
+# экрана, и вместо одного понятного сообщения человек получал два, одно из
+# них — на английском и похожее на аварию.
 say "показано сообщение на tty1"
-exit 1
+exit 0

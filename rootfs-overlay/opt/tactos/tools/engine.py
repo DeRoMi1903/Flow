@@ -457,13 +457,26 @@ def main():
         sys.exit("TactOS engine needs an X display (DISPLAY is empty)")
 
     threading.Thread(target=serve, daemon=True).start()
-    threading.Thread(target=ensure_wine, daemon=True).start()
+    # Wine нужен только для установщиков .exe. Раньше он стартовал
+    # одновременно с оболочкой и занимал диск и CPU именно в те секунды,
+    # когда человек ждал рабочий стол. Теперь — с задержкой и в фоне.
+    threading.Timer(20.0, ensure_wine).start()
     wait_backend(25)
 
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("WebKit2", "4.1")
     from gi.repository import Gtk, WebKit2, GLib, Gdk  # noqa: E402
+
+    # Проверяем, что дисплей действительно доступен. Без этого Gtk падал
+    # с «cannot open display», а человек видел чёрный экран и ничего больше.
+    try:
+        disp = Gdk.Display.get_default()
+        if disp is None:
+            sys.exit("Flow: дисплей недоступен (нет прав на X). "
+                     "Проверьте XAUTHORITY и xhost.")
+    except Exception as exc:  # noqa: BLE001
+        sys.exit("Flow: ошибка доступа к дисплею: %s" % exc)
 
     win = Gtk.Window(title=APP_TITLE)
     win.set_wmclass("tactos-shell", "TactOS")
@@ -552,7 +565,33 @@ def main():
         except Exception as exc:  # noqa: BLE001
             print("SELFTEST EXC:", exc, flush=True)
 
-    view.connect("load-changed", selftest)
+    # Сигнал для экрана запуска (tactos-splash): файл появляется только
+    # тогда, когда страница ДЕЙСТВИТЕЛЬНО отрисована. Раньше окно показывали
+    # сразу, а между этим и первым кадром висел чёрный экран.
+    def mark_ready():
+        try:
+            with open("/tmp/tactos-ui-ready", "w") as f:
+                f.write(str(int(time.time())))
+        except OSError:
+            pass
+        # на всякий случай гасим экран запуска
+        try:
+            subprocess.Popen(["pkill", "-f", "tactos-splash"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+    def on_load_changed(view_, event):
+        try:
+            if event == WebKit2.LoadEvent.FINISHED:
+                # дать WebKit дорисовать первый кадр
+                GLib.timeout_add(600, mark_ready)
+        except Exception:  # noqa: BLE001
+            pass
+        selftest(view_, event)
+
+    view.connect("load-changed", on_load_changed)
 
     def on_delete(*_a):
         # The greeter window is a step in the boot, not the desktop: once the

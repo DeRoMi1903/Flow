@@ -57,62 +57,51 @@ logo_sprite.SetPosition(
     Math.Int(screen_width / 2 - logo_image.GetWidth() / 2),
     Math.Int(screen_height / 2 - logo_image.GetHeight() / 2 - 40 * scale), 10);
 
-# ------------------------------------------------------------ полоса загрузки
-bar_width = Math.Int(560 * scale);
-bar_height = Math.Int(6 * scale);
-if (bar_height < 4) bar_height = 4;
-bar_x = Math.Int(screen_width / 2 - bar_width / 2);
-bar_y = Math.Int(screen_height / 2 + 210 * scale);
+ring_names = [
+  "ring-fill-00.png", "ring-fill-01.png", "ring-fill-02.png", "ring-fill-03.png", "ring-fill-04.png", "ring-fill-05.png", "ring-fill-06.png", "ring-fill-07.png", "ring-fill-08.png", "ring-fill-09.png",
+  "ring-fill-10.png", "ring-fill-11.png", "ring-fill-12.png", "ring-fill-13.png", "ring-fill-14.png", "ring-fill-15.png", "ring-fill-16.png", "ring-fill-17.png", "ring-fill-18.png", "ring-fill-19.png",
+  "ring-fill-20.png", "ring-fill-21.png", "ring-fill-22.png", "ring-fill-23.png", "ring-fill-24.png", "ring-fill-25.png", "ring-fill-26.png", "ring-fill-27.png", "ring-fill-28.png", "ring-fill-29.png",
+  "ring-fill-30.png", "ring-fill-31.png", "ring-fill-32.png", "ring-fill-33.png", "ring-fill-34.png", "ring-fill-35.png", "ring-fill-36.png", "ring-fill-37.png", "ring-fill-38.png", "ring-fill-39.png",
+  "ring-fill-40.png", "ring-fill-41.png", "ring-fill-42.png", "ring-fill-43.png", "ring-fill-44.png", "ring-fill-45.png", "ring-fill-46.png", "ring-fill-47.png", "ring-fill-48.png", "ring-fill-49.png",
+  "ring-fill-50.png", "ring-fill-51.png", "ring-fill-52.png", "ring-fill-53.png", "ring-fill-54.png", "ring-fill-55.png", "ring-fill-56.png", "ring-fill-57.png", "ring-fill-58.png", "ring-fill-59.png",
+  "ring-fill-60.png", "ring-fill-61.png", "ring-fill-62.png", "ring-fill-63.png", "ring-fill-64.png", "ring-fill-65.png", "ring-fill-66.png", "ring-fill-67.png", "ring-fill-68.png", "ring-fill-69.png",
+  "ring-fill-70.png", "ring-fill-71.png", "ring-fill-72.png", "ring-fill-73.png", "ring-fill-74.png", "ring-fill-75.png", "ring-fill-76.png", "ring-fill-77.png", "ring-fill-78.png", "ring-fill-79.png",
+  "ring-fill-80.png", "ring-fill-81.png", "ring-fill-82.png", "ring-fill-83.png", "ring-fill-84.png", "ring-fill-85.png", "ring-fill-86.png", "ring-fill-87.png", "ring-fill-88.png", "ring-fill-89.png",
+  "ring-fill-90.png", "ring-fill-91.png", "ring-fill-92.png", "ring-fill-93.png", "ring-fill-94.png", "ring-fill-95.png", "ring-fill-96.png", "ring-fill-97.png", "ring-fill-98.png", "ring-fill-99.png",
+  "ring-fill-100.png"];
 
-track_image = Image("bar-track.png");
-track_image = track_image.Scale(bar_width, bar_height);
-track_sprite = Sprite(track_image);
-track_sprite.SetPosition(bar_x, bar_y, 5);
+# ------------------------------------------------------------ кольцо прогресса
+# Было: горизонтальная полоса и под ней «37 %» цифрами. Проценты на заставке
+# бессмысленны — они не соответствуют ни времени, ни работе, только путают.
+# Теперь кольцо, как на экране установки: тот же язык, тот же вид.
+#
+# Кольцо рисуется спрайтами-сегментами: в Plymouth-скрипте нет произвольной
+# векторной графики, но есть SetImage и поворот сегмента вокруг центра.
+ring_d = Math.Int(260 * scale);            # диаметр кольца
+if (ring_d < 90) ring_d = 90;
+ring_lw = Math.Int(10 * scale);            # толщина
+if (ring_lw < 5) ring_lw = 5;
+ring_cx = Math.Int(screen_width / 2);
+ring_cy = Math.Int(screen_height / 2 + 190 * scale);
 
-# заполнение: полная картинка + обрезка по текущей ширине
-fill_full = Image("bar-fill.png");
-fill_full = fill_full.Scale(bar_width, bar_height);
-fill_sprite = Sprite(fill_full.Crop(0, 0, 1, bar_height));
-fill_sprite.SetPosition(bar_x, bar_y, 6);
+# фон кольца — одна картинка
+track_img = Image("ring-track.png");
+track_img = track_img.Scale(ring_d, ring_d);
+track_sprite = Sprite(track_img);
+track_sprite.SetPosition(ring_cx - Math.Int(ring_d / 2),
+                         ring_cy - Math.Int(ring_d / 2), 5);
 
-# ------------------------------------------------------------ проценты
-# Готовим 101 картинку заранее, из литеральных строк. В языке Plymouth
-# приведение числа к строке ненадёжно, поэтому склейки «N %» в рантайме нет:
-# проценты берутся по индексу из этого массива.
-percent_labels = [
-  "0 %", "1 %", "2 %", "3 %", "4 %", "5 %", "6 %", "7 %", "8 %", "9 %",
-  "10 %", "11 %", "12 %", "13 %", "14 %", "15 %", "16 %", "17 %", "18 %", "19 %",
-  "20 %", "21 %", "22 %", "23 %", "24 %", "25 %", "26 %", "27 %", "28 %", "29 %",
-  "30 %", "31 %", "32 %", "33 %", "34 %", "35 %", "36 %", "37 %", "38 %", "39 %",
-  "40 %", "41 %", "42 %", "43 %", "44 %", "45 %", "46 %", "47 %", "48 %", "49 %",
-  "50 %", "51 %", "52 %", "53 %", "54 %", "55 %", "56 %", "57 %", "58 %", "59 %",
-  "60 %", "61 %", "62 %", "63 %", "64 %", "65 %", "66 %", "67 %", "68 %", "69 %",
-  "70 %", "71 %", "72 %", "73 %", "74 %", "75 %", "76 %", "77 %", "78 %", "79 %",
-  "80 %", "81 %", "82 %", "83 %", "84 %", "85 %", "86 %", "87 %", "88 %", "89 %",
-  "90 %", "91 %", "92 %", "93 %", "94 %", "95 %", "96 %", "97 %", "98 %", "99 %",
-  "100 %"];
-
-percent_images = [];
+# заполнение — сегмент, который «растёт»: 100 кадров, как у процентов раньше
+ring_imgs = [];
 for (i = 0; i <= 100; i++)
   {
-    percent_images[i] = Image.Text(percent_labels[i], 1, 0.72, 0.82, 0.92,
-                                   "Open Sans 30");
+    img = Image(ring_names[i]);
+    ring_imgs[i] = img.Scale(ring_d, ring_d);
   }
 
-percent_sprite = Sprite(percent_images[0]);
-percent_center = Math.Int(screen_width / 2);
-percent_sprite.SetPosition(
-    Math.Int(percent_center - percent_images[0].GetWidth() / 2),
-    Math.Int(bar_y + bar_height + 16 * scale), 7);
-
-# ------------------------------------------------------------ статус
-status_text = "Загрузка…";
-status_image = Image.Text(status_text, 1, 0.38, 0.50, 0.64,
-                          "Open Sans 16");
-status_sprite = Sprite(status_image);
-status_sprite.SetPosition(
-    Math.Int(screen_width / 2 - status_image.GetWidth() / 2),
-    Math.Int(bar_y + bar_height + 64 * scale), 7);
+ring_sprite = Sprite(ring_imgs[0]);
+ring_sprite.SetPosition(ring_cx - Math.Int(ring_d / 2),
+                        ring_cy - Math.Int(ring_d / 2), 6);
 
 # ------------------------------------------------------------ состояние
 boot_percent = 0;
@@ -148,13 +137,7 @@ fun on_refresh()
     if (rounded == last_shown) return;
     last_shown = rounded;
 
-    fill_width = Math.Int(bar_width * shown_percent / 100);
-    if (fill_width < 1) fill_width = 1;
-    fill_sprite.SetImage(fill_full.Crop(0, 0, fill_width, bar_height));
-
-    percent_sprite.SetImage(percent_images[rounded]);
-    percent_sprite.SetX(
-        Math.Int(percent_center - percent_images[rounded].GetWidth() / 2));
+    ring_sprite.SetImage(ring_imgs[rounded]);
   }
 
 Plymouth.SetRefreshFunction(on_refresh);

@@ -286,7 +286,6 @@ button.ghost{background:transparent}
 
       <div class="progress-side">
         <div class="pr-step" id="pr-step">Подготовка…</div>
-        <div class="bar bar-big"><div id="prog-bar"></div></div>
         <div class="pr-hint" id="pr-hint">Обычно занимает 2–4 минуты.</div>
       </div>
     </div>
@@ -701,10 +700,8 @@ function humanStep(text){
 
 function drawProgress(p){
   const v = Math.max(0, Math.min(100, p || 0));
-  const barEl = document.getElementById('prog-bar');
   const pctEl = document.getElementById('prog-pct');
   const ringEl = document.getElementById('pr-ring');
-  if (barEl) barEl.style.width = v + '%';
   if (pctEl) pctEl.innerHTML = v + '<span>%</span>';
   if (ringEl){
     ringEl.style.strokeDasharray = RING;
@@ -738,7 +735,6 @@ async function startInstall(){
     return;
   }
 
-  const bar = document.getElementById('prog-bar');
   const pct = document.getElementById('prog-pct');
   const ring = document.getElementById('pr-ring');
   const stepEl = document.getElementById('pr-step');
@@ -772,7 +768,7 @@ async function startInstall(){
     if (!s.done && Date.now() - lastChange > 180000){
       clearInterval(timer);
       S.installing = false;
-      finish(false, 'Установщик не отвечает (' + pct.textContent +
+      finish(false, 'Установщик не отвечает (' + (pct ? pct.textContent : '') +
              '). Последний шаг: ' + (s.text || '—') +
              '. Журнал: /tmp/tactos-install.log и /tmp/tactos-install.out');
       return;
