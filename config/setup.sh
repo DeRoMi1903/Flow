@@ -450,6 +450,7 @@ chown root:root /opt/tactos -R
 # (its name is chosen at login), so the rule is written as a template and
 # filled in by create_account() when the account appears. A sudoers file with
 # an unknown user would be rejected by visudo and break sudo for everyone.
+mkdir -p /usr/share/tactos
 cat > /usr/share/tactos/sudoers-install.tmpl <<'EOF'
 # The wizard asks the backend to run the installer, and the backend calls
 # `sudo -n python3 /usr/local/bin/tactos-install ...`. sudo matches the *command*
@@ -459,10 +460,9 @@ cat > /usr/share/tactos/sudoers-install.tmpl <<'EOF'
 Defaults!/usr/local/bin/tactos-install !requiretty
 Defaults!/usr/bin/python3 !requiretty
 EOF
-mkdir -p /usr/share/tactos
 chmod 644 /usr/share/tactos/sudoers-install.tmpl
 # version marker read by the update centre
-echo "1.0.0" > /etc/tactos-version
+echo "2.0-beta" > /etc/tactos-version
 chmod 644 /etc/tactos-version
 
 # Стартовый набор домашнего каталога — в /etc/skel: useradd -m скопирует его
