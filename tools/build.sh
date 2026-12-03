@@ -123,6 +123,27 @@ chroot "$CHROOT" apt-get install -y -q live-boot live-config live-config-systemd
   || { chroot "$CHROOT" apt-get update -q && \
        chroot "$CHROOT" apt-get install -y -q live-boot live-config live-config-systemd; }
 chroot "$CHROOT" apt-get clean
+
+# --- автовход TactOS, а не live-config ---------------------------------------
+# live-config приносит systemd-генератор, который пишет в /run
+# getty@tty1.service.d/live-config_autologin.conf с «--autologin user» и
+# не смотрит live-config.nocomponents. Именно он показывал на экране
+# «tactos login: user (automatic login) / Authentication failure».
+# Отключаем генератор ЗДЕСЬ: setup.sh выполняется раньше, чем ставится
+# live-config, и в нём этого файла ещё нет.
+GEN=/usr/lib/systemd/system-generators/live-config-getty-generator
+if [ -e "$CHROOT$GEN" ]; then
+    mv "$CHROOT$GEN" "$CHROOT$GEN.disabled"
+    echo "  автовход: генератор live-config отключён"
+fi
+# имя пользователя по умолчанию — тоже touch, на случай если что-то осталось
+mkdir -p "$CHROOT/etc/live/config.conf.d"
+cat > "$CHROOT/etc/live/config.conf.d/tactos.conf" <<'LIVECONF'
+# TactOS: автовход делает tactos-autologin (см. getty@tty1), а не live-config.
+LIVE_USERNAME="touch"
+LIVE_HOSTNAME="tactos"
+LIVECONF
+
 chroot "$CHROOT" update-initramfs -u -k all || true
 rm -rf "$CHROOT"/var/cache/apt/archives/*.deb "$CHROOT"/tmp/* "$CHROOT"/builder
 rm -rf "$CHROOT"/var/lib/apt/lists/*
