@@ -70,8 +70,21 @@ svg{flex:0 0 auto}
   background:var(--tb-bg); border-top:1px solid var(--c-border-strong);
   -webkit-backdrop-filter:blur(24px) saturate(160%); backdrop-filter:blur(24px) saturate(160%);
   box-shadow:var(--shadow-task);}
-.tb-inner{position:absolute; left:50%; transform:translateX(-50%);
-  display:flex; align-items:center; gap:2px; height:100%}
+.tb-left{ }
+/* Панель: пустое место | ПУСК | приложения | пустое место | трей.
+   Пуск стоит ровно по центру экрана (колонки 1fr и 1fr по бокам равны),
+   приложения растут вправо от него собственной колонкой и не сдвигают
+   кнопку — раньше центрировался весь блок, и Пуск уезжал влево. */
+.tb-left{display:none}
+/* ПУСК ПО ЦЕНТРУ ЭКРАНА.
+   Кнопка центрируется абсолютно и не зависит от того, сколько приложений
+   открыто рядом. Раньше центрировался общий блок, и кнопка уезжала влево
+   на половину ширины иконок приложений. */
+.tb-inner{position:absolute; left:50%; transform:translateX(-50%); height:100%;
+  display:flex; align-items:center}
+.tb-apps-wrap{position:absolute; left:50%; transform:translateX(calc(24px + 2px)); height:100%;
+  display:flex; align-items:center}
+#tb-apps{display:flex; align-items:center; gap:2px; height:100%}
 .tb-app{position:relative; width:48px; height:44px; border-radius:6px; display:flex; align-items:center;
   justify-content:center; transition:background .12s}
 .tb-app:active{background:var(--c-pressed)}
@@ -80,10 +93,16 @@ svg{flex:0 0 auto}
   width:5px; height:5px; border-radius:50%; background:var(--accent); opacity:.9}
 .tb-app.running .dot{width:16px; border-radius:3px}
 .tb-app svg{width:26px; height:26px}
-#tb-start{width:48px; height:44px; border-radius:6px; display:flex; align-items:center; justify-content:center}
-#tb-start:active{background:var(--c-pressed)}
+#tb-start{width:52px; height:40px; border-radius:9px; display:flex; align-items:center;
+  justify-content:center; gap:8px; padding:0 10px;
+  background:rgba(37,99,235,.10); transition:background .12s ease, transform .1s ease}
+#tb-start:hover{background:rgba(37,99,235,.20)}
+#tb-start:active{transform:scale(.95)}
+#tb-start img{width:24px; height:24px; display:block}
 #tb-start svg{width:24px; height:24px}
-.tb-right{position:absolute; right:6px; top:0; height:100%; display:flex; align-items:center; gap:2px}
+.tb-right-wrap{ }
+.tb-right{position:absolute; right:6px; top:0; height:100%;
+  display:flex; align-items:center; gap:2px}
 .tb-tray{display:flex; align-items:center; gap:10px; padding:0 10px; height:40px; border-radius:6px; font-size:12.5px}
 .tb-tray:hover{background:var(--c-hover)}
 .tb-tray svg{width:16px; height:16px}
@@ -443,7 +462,10 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   .tb-tray{padding:0 6px}
   /* 800×480: по центру Пуск + приложения не помещаются рядом с треем,
      поэтому блок уходит влево, но приложения остаются правее Пуска */
-  .tb-inner{left:0; transform:none; padding-left:6px}
+  /* 800×480: места мало — приложения прячем в панель задач только при
+     наведении на Пуск, но сам Пуск остаётся по центру */
+  #tb-apps{display:none}
+  .tb-right{padding-right:2px}
   .exp-side{display:none}
   .appx-grid{grid-template-columns:1fr}
   .win{left:2vw !important; top:2vh !important; width:96vw !important; height:92vh !important}
@@ -614,13 +636,14 @@ body.kbd-open .win-body{ padding-bottom:230px }
 <div id="desktop"></div>
 
 <div id="taskbar">
+  <div class="tb-left"></div>
   <div class="tb-inner" id="tb-inner">
     <button id="tb-start" title="Пуск — Flow">
       <img src="assets/logo.svg" alt="Flow" width="22" height="22" draggable="false">
     </button>
-    <div id="tb-apps" style="display:flex; gap:2px"></div>
   </div>
-  <div class="tb-right">
+  <div class="tb-apps-wrap"><div id="tb-apps"></div></div>
+  <div class="tb-right-wrap"><div class="tb-right">
     <button class="tb-tray" id="tray-qs" title="Быстрые настройки">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 9a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10.5 10.5 0 0 1 13 0"/><path d="M9 16a6 6 0 0 1 6 0"/><circle cx="12" cy="19" r=".8" fill="currentColor"/></svg>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
@@ -630,6 +653,7 @@ body.kbd-open .win-body{ padding-bottom:230px }
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
     </button>
   </div>
+  </div></div>
   <div id="show-desktop" title="Свернуть окна"></div>
 </div>
 
