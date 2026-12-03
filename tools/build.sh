@@ -127,9 +127,16 @@ if [ -f "$CHROOT/usr/bin/plymouth" ]; then
   echo "  заставка: тема tactos, шрифт $FONT"
 fi
 # live-boot + live-config provide the Debian live system
-chroot "$CHROOT" apt-get install -y -q live-boot live-config live-config-systemd \
-  || { chroot "$CHROOT" apt-get update -q && \
-       chroot "$CHROOT" apt-get install -y -q live-boot live-config live-config-systemd; }
+# Три попытки: это единственный пакет, без которого образ не live-загрузочный.
+_ok=0
+for _n in 1 2 3; do
+  if chroot "$CHROOT" apt-get install -y -q -o Acquire::Retries=5 \
+       live-boot live-config live-config-systemd; then _ok=1; break; fi
+  echo "WARN: live-boot/live-config не установились (попытка $_n), повторяю" >&2
+  chroot "$CHROOT" apt-get -y -q --fix-missing update >/dev/null 2>&1 || true
+  sleep 5
+done
+[ "$_ok" = 1 ] || { echo "FATAL: live-boot/live-config не установлены" >&2; exit 1; }
 chroot "$CHROOT" apt-get clean
 
 # --- автовход TactOS, а не live-config ---------------------------------------

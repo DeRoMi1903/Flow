@@ -86,16 +86,34 @@ EXTRA_PKGS=(
   firmware-misc-nonfree firmware-amd-graphics firmware-linux-free
   plymouth plymouth-themes plymouth-label plymouth-x11
 )
-apt-get install -y -q "${CORE_PKGS[@]}"
-apt-get install -y -q "${EXTRA_PKGS[@]}" || echo "WARN: часть доп. пакетов недоступна (не критично)"
+# deb.debian.org иногда рвёт соединение на середине скачивания (~500 МБ
+# пакетов), и одна такая ошибка роняла всю сборку ISO. Три попытки с
+# повтором загрузки того, что не дошло, — дешевле, чем пересобирать заново.
+apt_install () {
+  local n
+  for n in 1 2 3; do
+    if apt-get install -y -q -o Acquire::Retries=5 \
+         -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 "$@" ; then
+      return 0
+    fi
+    echo "WARN: apt-get install не удался (попытка $n из 3), повторяю" >&2
+    apt-get -y -q --fix-missing update >/dev/null 2>&1 || true
+    sleep 5
+  done
+  return 1
+}
+
+apt_install "${CORE_PKGS[@]}" \
+  || { echo "FATAL: основные пакеты не установлены — образ не соберётся" >&2; exit 1; }
+apt_install "${EXTRA_PKGS[@]}" || echo "WARN: часть доп. пакетов недоступна (не критично)"
 
 if [ "$ARCH" = "amd64" ]; then
-  apt-get install -y -q wine wine64 wine32 winetricks cabextract \
+  apt_install wine wine64 wine32 winetricks cabextract \
     || echo "WARN: wine install failed (continuing)"
 fi
 
 # syslinux: нужен для BIOS-загрузки живого образа
-apt-get install -y -q isolinux syslinux-common || true
+apt_install isolinux syslinux-common || true
 
 # sanity checks: the build must contain these
 for critical in /usr/bin/Xorg /usr/bin/openbox /usr/bin/python3 /usr/bin/xterm \
