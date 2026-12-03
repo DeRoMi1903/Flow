@@ -85,12 +85,34 @@ for f in usr/bin/Xorg usr/bin/openbox opt/tactos/tools/server.py \
 done
 
 # Экран входа: без страницы /login система останется без способа войти
-for f in opt/tactos/shell/web/login.html opt/tactos/tools/server.py; do
+for f in opt/tactos/shell/web/login.html opt/tactos/tools/server.py \
+         usr/local/bin/tactos-greeter etc/systemd/system/tactos-session.service \
+         etc/skel/.bash_profile etc/live/config.conf.d/tactos.conf; do
   if [ ! -e "$CHROOT/$f" ]; then
     echo "FATAL: в корневой системе отсутствует /$f — вход невозможен" >&2
     exit 1
   fi
 done
+
+# В образе не должно остаться зашитой учётки: именно она когда-то давала
+# вход под чужим именем, а отсутствие записи в /etc/passwd при живом
+# /home/<имя> ломало вход с «no such user».
+for u in touch user; do
+  if grep -q "^$u:" "$CHROOT/etc/passwd"; then
+    echo "FATAL: в образе есть предустановленная учётка '$u'" >&2
+    exit 1
+  fi
+done
+
+# Сеанс должен запускаться systemd, а не логин-скриптом удалённого пользователя
+if [ ! -x "$CHROOT/usr/local/bin/tactos-launch" ]; then
+  echo "FATAL: tactos-launch не исполняемый — рабочий стол не запустится" >&2
+  exit 1
+fi
+if [ -d "$CHROOT/home/touch" ] || [ -d "$CHROOT/home/user" ]; then
+  echo "FATAL: в образе остался /home зашитого пользователя" >&2
+  exit 1
+fi
 
 # В меню загрузки обязательно должен быть splash, иначе Plymouth не стартует
 if [ -f "$CHROOT/boot/grub/grub.cfg" ]; then
