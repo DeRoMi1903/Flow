@@ -780,6 +780,17 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   <div class="win-body app-body"><iframe id="weather-frame" data-src="apps/weather.html" title="Погода"></iframe></div>
 </div>
 
+
+<!-- ─── экран-ножницы ─── -->
+<div class="win" id="win-snip">
+  <div class="win-titlebar">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M8.1 8.1L20 20"/></svg>
+    <div class="wt">Экран-ножницы</div>
+    <div class="win-btns"><button class="close" data-close="win-snip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  </div>
+  <div class="win-body app-body"><iframe id="snip-frame" data-src="apps/snip.html" title="Экран-ножницы"></iframe></div>
+</div>
+
 <script>
 window.errlog = [];
 window.onerror = function(msg, src, line, col){
@@ -859,6 +870,7 @@ const APPS = {
   image:  {nm:'Фотографии',      ic:svg('pic',28), act:()=>{openWin('win-files'); expGo('/home/touch/Pictures');}},
   games:  {nm:'Игры',            ic:svgGame(28), act:()=>openGames()},
   browser:{nm:'Браузер',         ic:svgBrowser(28), act:()=>openBrowser()},
+  snip:   {nm:'Экран-ножницы',   ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#0067c0" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M20 4L8.2 15.8M8.2 8.2L20 20"/></svg>`, act:()=>openSnip()},
   monitor:{nm:'Монитор системы', ic:svg('update',28), act:()=>openMonitor()},
   weather:{nm:'Погода',          ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="#fbbf24" stroke="none"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>`, act:()=>openWeather()},
   setup:  {nm:'Установка TactOS', ic:svgDisk(28), act:()=>openSetup()}
@@ -916,6 +928,7 @@ function openLazyWin(winId, frameId){
   if (f && !f.src) f.src = f.dataset.src;
   openWin(winId);
 }
+function openSnip(){ openLazyWin('win-snip', 'snip-frame'); }
 function openMonitor(){ openLazyWin('win-monitor', 'monitor-frame'); }
 function openWeather(){ openLazyWin('win-weather', 'weather-frame'); }
 
@@ -1215,7 +1228,7 @@ document.addEventListener('pointerdown', e=>{
 });
 
 /* ---------- start menu ---------- */
-const PINNED = ['files','edge','games','monitor','weather','install','settings','term','calc','notes','update','mail','store','image'];
+const PINNED = ['files','edge','games','snip','monitor','weather','install','settings','term','calc','notes','update','mail','store','image'];
 function renderStart(){
   const p = $('#pinned'); p.innerHTML='';
   PINNED.forEach(k=>{
@@ -1254,6 +1267,7 @@ const SEARCH_ALIASES = {
   notes:'блокнот заметки notes notepad', update:'обновления update upgrade',
   mail:'почта mail email', store:'магазин store shop', image:'фотографии image photo',
   games:'игры тетрис сапёр сапер гонки games tetris sapper racer', browser:'браузер browser интернет',
+  snip:'ножницы скриншот снимок screenshot snip',
   monitor:'монитор ресурсы процессор cpu память ram диск monitor', weather:'погода прогноз weather'
 };
 $('#start-q').addEventListener('input', e=>{
@@ -1348,6 +1362,7 @@ function openWin(id){
   if (id==='win-game') sizeWin(w, Math.min(1000, window.innerWidth-40), window.innerHeight-96);
   if (id==='win-browser') sizeWin(w, window.innerWidth-60, window.innerHeight-88);
   if (id==='win-monitor' && !w.dataset.size) sizeWin(w, 760, 620);
+  if (id==='win-snip') sizeWin(w, window.innerWidth-80, window.innerHeight-110);
   if (id==='win-weather' && !w.dataset.size) sizeWin(w, 620, 660);
   /* Окно игр не прячем при запуске игры: иначе после закрытия игры
      пользователь возвращается на пустой стол, хотя выбирал игру из списка. */
@@ -1884,6 +1899,7 @@ const Palette = (() => {
       { nm: LiveWall.isOn ? 'Обои: выключить живые' : 'Обои: включить живые',
         tag: 'действие', icon: svg('pic', 18), run: () => LiveWall.toggle(), keys: 'обои живой фон wallpaper live' },
       { nm: 'Монитор системы', tag: 'приложение', icon: svg('update', 18), run: () => openMonitor(), keys: 'монитор ресурсы cpu ram диск' },
+      { nm: 'Экран-ножницы', tag: 'приложение', icon: svg('pic', 18), run: () => openSnip(), keys: 'ножницы скриншот screenshot снимок' },
       { nm: 'Погода', tag: 'приложение', icon: svg('sun', 18), run: () => openWeather(), keys: 'погода weather прогноз' },
       { nm: 'Заблокировать экран', tag: 'действие', icon: svg('lock', 18), run: () => lockNow(), keys: 'блокировка lock экран' },
       { nm: 'Снимок экрана', tag: 'действие', icon: svg('pic', 18), run: () => api('/api/screenshot', {}), keys: 'скриншот screenshot снимок' },

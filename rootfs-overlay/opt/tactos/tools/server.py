@@ -1010,6 +1010,22 @@ class Api(BaseHTTPRequestHandler):
             return self._json({"windows": out})
         if p == "/api/update/check":
             return self._json(check_updates())
+        if p == "/api/shot":
+            # отдаём только png/jpg из Pictures и Downloads: путь приходит
+            # из браузера, поэтому проверяем каталог, а не доверяем ему
+            q = parse_qs(urlparse(self.path).query)
+            want = unquote((q.get("path") or [""])[0])
+            if not want or not os.path.isfile(want):
+                return self._json({"ok": False, "error": "no file"}, 404)
+            real = os.path.realpath(want)
+            allowed = [os.path.realpath(os.path.join(os.path.expanduser("~touch"), d))
+                       for d in ("Pictures", "Downloads", "Documents")]
+            if not any(real.startswith(a + os.sep) for a in allowed):
+                return self._json({"ok": False, "error": "forbidden"}, 403)
+            if not real.lower().endswith((".png", ".jpg", ".jpeg")):
+                return self._json({"ok": False, "error": "not image"}, 400)
+            return self._file(real)
+
         if p == "/api/system":
             return self._json(system_stats())
 
@@ -1098,7 +1114,16 @@ class Api(BaseHTTPRequestHandler):
             shot = os.path.join(os.path.expanduser("~touch"), "Pictures",
                                 "shot-%s.png" % _t.strftime("%Y%m%d-%H%M%S"))
             try:
-                os.makedirs(os.path.dirname(shot), mode=0o755, exist_ok=True)
+                d = os.path.dirname(shot)
+                os.makedirs(d, mode=0o755, exist_ok=True)
+                # каталог создаёт сервер (root) — отдаём его пользователю,
+                # иначе Проводник и ножницы не смогут туда писать
+                try:
+                    import pwd as _pwd
+                    pw = _pwd.getpwnam("touch")
+                    os.chown(d, pw.pw_uid, pw.pw_gid)
+                except Exception:  # noqa: BLE001
+                    pass
                 disp = os.environ.get("DISPLAY", ":0")
                 subprocess.run(["import", "-window", "root", shot], timeout=12,
                                env={**os.environ, "DISPLAY": disp})
@@ -1106,8 +1131,10 @@ class Api(BaseHTTPRequestHandler):
                     try: subprocess.run(["chown", "touch:touch", shot], timeout=5)
                     except Exception: pass
             except Exception as e:  # noqa: BLE001
-                return self._json({"ok": False, "error": str(e)})
-            return self._json({"ok": os.path.exists(shot), "path": shot})
+                return self._json({"ok": False, "error": str(e), "path": shot})
+            ok = os.path.exists(shot) and os.path.getsize(shot) > 0
+            return self._json({"ok": ok, "path": shot,
+                               "error": None if ok else "import не смог захватить экран"})
 
         if p in ("/api/wifi/on", "/api/wifi/off"):
             want = p.endswith("/on")
@@ -1254,8 +1281,37 @@ class Api(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": str(exc)})
 
         if p == "/api/upload":
-            # handled via multipart parsing
-            return self._json({"ok": False, "error": "multipart on separate route"})
+            # Сохраняем картинку из data-URL (так присылает Экран-ножницы).
+            # Имя чистим, каталог ограничиваем домашним — путь не доверяем.
+            name = os.path.basename(str(body.get("name", "image.png")))
+            data = str(body.get("data", ""))
+            if not name or not data.startswith("data:image/"):
+                return self._json({"ok": False, "error": "bad payload"})
+            if "," not in data:
+                return self._json({"ok": False, "error": "bad data-url"})
+            head, b64 = data.split(",", 1)
+            import base64
+            try:
+                raw = base64.b64decode(b64 + "=" * (-len(b64) % 4))
+            except Exception:  # noqa: BLE001
+                return self._json({"ok": False, "error": "bad base64"})
+            if len(raw) > 40 * 1024 * 1024:
+                return self._json({"ok": False, "error": "too large"})
+            home = os.path.expanduser("~touch")
+            sub = str(body.get("dir") or "Pictures")
+            dest_dir = os.path.realpath(os.path.join(home, sub))
+            if not dest_dir.startswith(os.path.realpath(home)):
+                dest_dir = os.path.join(home, "Pictures")
+            os.makedirs(dest_dir, mode=0o755, exist_ok=True)
+            dest = os.path.join(dest_dir, name)
+            try:
+                with open(dest, "wb") as f:
+                    f.write(raw)
+                try: subprocess.run(["chown", "touch:touch", dest], timeout=5)
+                except Exception: pass
+            except Exception as e:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(e)})
+            return self._json({"ok": True, "path": dest})
 
         self._json({"ok": False, "error": "unknown"}, 404)
 
