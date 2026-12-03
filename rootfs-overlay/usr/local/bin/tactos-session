@@ -1,5 +1,14 @@
 #!/bin/bash
 # TactOS — X session (openbox WM + fullscreen touch shell)
+#
+# Весь вывод дублируется в /tmp/tactos-session.log: если оболочка не поднялась,
+# tactos-launch печатает путь к этому файлу на консоли.
+if [ -z "${TACTOS_LOGGED:-}" ]; then
+    export TACTOS_LOGGED=1
+    exec > >(tee -a /tmp/tactos-session.log) 2>&1
+fi
+echo "── сеанс $(date '+%Y-%m-%d %H:%M:%S') ──"
+
 export DISPLAY=:0
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export XDG_RUNTIME_DIR=/run/user/$(id -u)

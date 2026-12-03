@@ -1,6 +1,38 @@
 #!/bin/bash
-# TactOS — launch the graphical touch session on VT1
+# TactOS — запуск графического сеанса на VT1.
+#
+# Если X не поднялся, раньше экран просто оставался чёрным и понять причину
+# было нельзя. Теперь в этом случае печатаются пути к логам и команда повтора.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
-    exec startx /usr/local/bin/tactos-session -- :0 vt1 -keeptty -nolisten tcp
+
+if [ -n "${DISPLAY:-}" ]; then
+    exit 0
 fi
+
+if [ "$(tty 2>/dev/null)" != "/dev/tty1" ]; then
+    exit 0
+fi
+
+SESSION=/usr/local/bin/tactos-session
+
+# -keeptty: оставить за собой уже открытый tty1 (иначе Xorg не имеет права
+# открыть его как обычный пользователь);
+# -nolisten tcp: без сетевого сокета X — на панели он не нужен.
+startx "$SESSION" -- :0 vt1 -keeptty -nolisten tcp
+rc=$?
+
+if [ "$rc" -ne 0 ]; then
+    echo
+    echo "──────────────────────────────────────────────────────────"
+    echo " Графический сеанс не запустился (код $rc)."
+    echo
+    echo " Что посмотреть:"
+    echo "   /var/log/Xorg.0.log        — почему X не стартовал"
+    echo "   /tmp/tactos-session.log    — что делал сеанс"
+    echo
+    echo " Повторить попытку:"
+    echo "   tactos-launch"
+    echo "──────────────────────────────────────────────────────────"
+    echo
+fi
+exit "$rc"
