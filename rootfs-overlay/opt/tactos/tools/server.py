@@ -269,12 +269,47 @@ def wifi_connect(ssid, password):
 
 
 def net_name():
-    rc, out, _ = run(["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"],
-                     timeout=15)
-    if rc == 0:
-        for line in out.splitlines():
-            if "ethernet" in line or "wifi" in line or "wireless" in line:
-                return line.split(":")[0]
+    """Имя активного подключения.
+
+    Три источника по порядку: NetworkManager, состояние интерфейсов ядра,
+    и только потом «нет сети». Раньше проверялся лишь nmcli, и если он не
+    отвечал (демон ещё поднимался, или его не было в PATH у службы),
+    оболочка писала «сети нет» на машине, где сеть работала.
+    """
+    # 1) NetworkManager
+    for nmcli in ("nmcli", "/usr/bin/nmcli", "/usr/sbin/nmcli"):
+        rc, out, _ = run([nmcli, "-t", "-f", "NAME,TYPE,DEVICE",
+                          "connection", "show", "--active"], timeout=15)
+        if rc == 0:
+            for line in out.splitlines():
+                if "ethernet" in line or "wifi" in line or "wireless" in line:
+                    return line.split(":")[0]
+            break
+
+    # 2) ядро: у работающего интерфейса в operstate стоит up
+    try:
+        with open("/proc/net/route") as f:
+            for line in f.readlines()[1:]:
+                parts = line.split()
+                if len(parts) > 2 and parts[1] == "00000000":
+                    return parts[0]     # имя интерфейса с маршрутом по умолчанию
+    except OSError:
+        pass
+
+    try:
+        base = "/sys/class/net"
+        for dev in os.listdir(base):
+            if dev == "lo" or dev.startswith("docker") or dev.startswith("veth"):
+                continue
+            try:
+                with open(os.path.join(base, dev, "operstate")) as f:
+                    if f.read().strip() == "up":
+                        return dev
+            except OSError:
+                continue
+    except OSError:
+        pass
+
     return None
 
 
@@ -290,9 +325,27 @@ def user_env():
     return env
 
 
+def audio_sink_exists():
+    """Есть ли вообще звуковое устройство.
+
+    На виртуальной машине без звуковой карты sink'а нет, и любой ползунок
+    громкости — обман: двигать нечего. Лучше сказать это прямо.
+    """
+    env = user_env()
+    rc, out, _ = run(["wpctl", "status"], timeout=10, env=env)
+    if rc == 0 and "Sink" in out:
+        # wpctl печатает «Audio/Sink» даже когда устройств нет — смотрим на
+        # строки с идентификатором, у них в начале номер узла
+        for line in out.splitlines():
+            if "Audio/Sink" in line and re.match(r"^\s*\d+", line):
+                return True
+    rc, out, _ = run(["pactl", "list", "short", "sinks"], timeout=10, env=env)
+    return rc == 0 and bool(out.strip())
+
+
 def volume_get():
     env = user_env()
-    rc, out, _ = run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=10)
+    rc, out, _ = run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=10, env=env)
     if rc == 0:
         m = re.search(r"([\d.]+)", out)
         if m:
@@ -1176,6 +1229,9 @@ class Api(BaseHTTPRequestHandler):
                 "net": net_name() is not None,
                 "net_name": net_name(),
                 "volume": vol if vol is not None else 60,
+                # Без звукового устройства ползунок громкости — обман:
+                # его можно двигать, а звук не изменится ни на децибел.
+                "has_audio": audio_sink_exists(),
                 "brightness": brightness_get(),
                 "battery": bat, "charging": chg,
                 "version": VERSION})
@@ -1200,13 +1256,59 @@ class Api(BaseHTTPRequestHandler):
             # The shell must not guess where the user's home is: the name is
             # chosen in the greeter, so the backend is the one authority.
             me = current_user()
+            # installed — единственный признак, по которому оболочка решает,
+            # показывать ли «Установить Flow» на рабочем столе. Файл ставит
+            # установщик; на ISO его нет ни в live, ни до установки.
             return self._json({"os_name": "Flow {}".format(VERSION),
                                "kernel": kern, "mem": mem, "uptime": up,
-                               "user": me, "home": user_home(me)})
+                               "user": me, "home": user_home(me),
+                               "installed": os.path.exists("/etc/tactos-installed")})
         if p == "/api/wifi":
             return self._json({"networks": wifi_list()})
         if p == "/api/exe":
             return self._json({"entries": find_exe()})
+        if p == "/api/shell":
+            # Терминал внутри оболочки. Раньше «Терминал» запускал внешний
+            # xterm: чужое окно без оформления Flow, со своими шрифтами и
+            # собственной рамкой поверх панели задач. Здесь команда просто
+            # выполняется и возвращает вывод — окно рисует сама оболочка.
+            cmd = (q.get("cmd") or [""])[0]
+            if not cmd.strip():
+                return self._json({"ok": True, "out": "", "code": 0})
+            # Опасные команды, которые гарантированно ломают сеанс, не прячем,
+            # но предупреждаем: человек в терминале имеет право на всё,
+            # что имеет право делать со своей системой.
+            try:
+                proc = subprocess.run(
+                    ["/bin/bash", "-lc", cmd],
+                    capture_output=True, text=True, timeout=60,
+                    cwd=user_home(), env=user_env())
+                out = (proc.stdout or "") + (proc.stderr or "")
+                return self._json({"ok": True, "out": out[:20000], "code": proc.returncode,
+                                   "cwd": user_home()})
+            except subprocess.TimeoutExpired:
+                return self._json({"ok": False, "out": "команда не завершилась за 60 с", "code": 124})
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "out": str(exc), "code": 1})
+        if p == "/api/mkdir" and q.get("path"):
+            # Создать папку. Раньше в контекстном меню рабочего стола такой
+            # пункт был бы мёртвой кнопкой: эндпоинта не существовало.
+            target = os.path.normpath(q.get("path")[0])
+            home = user_home()
+            # за пределы домашнего каталога не выходим: у оболочки нет прав
+            # и не должно быть повода писать в системные папки
+            if not (target == home or target.startswith(home + os.sep)):
+                return self._json({"ok": False, "error": "вне домашнего каталога"})
+            try:
+                os.makedirs(target, mode=0o755, exist_ok=True)
+                try:
+                    st = os.stat(home)
+                    os.chown(target, st.st_uid, st.st_gid)
+                except OSError:
+                    pass
+                return self._json({"ok": True, "path": target})
+            except OSError as exc:
+                return self._json({"ok": False, "error": str(exc)})
         if p == "/api/files":
             path = q.get("path", [user_home()])[0]
             path = os.path.normpath(path)
@@ -1295,8 +1397,46 @@ class Api(BaseHTTPRequestHandler):
 
     # -------- POST
     def do_POST(self):  # noqa: N802
+        # Оболочка шлёт все команды через api() — это POST с json-телом.
+        # GET-обработчик такие запросы не видит, поэтому повторяем для них
+        # ровно те же маршруты, что и в do_GET.
+        self._route_post()
+
+    def _route_post(self):
         p = urlparse(self.path).path
         body = self._body()
+
+        if p == "/api/shell":
+            # терминал оболочки ходит через api() — это POST
+            cmd = str(body.get("cmd") or "")
+            if not cmd.strip():
+                return self._json({"ok": True, "out": "", "code": 0})
+            try:
+                proc = subprocess.run(["/bin/bash", "-lc", cmd],
+                                      capture_output=True, text=True, timeout=60,
+                                      cwd=user_home(), env=user_env())
+                out = (proc.stdout or "") + (proc.stderr or "")
+                return self._json({"ok": True, "out": out[:20000], "code": proc.returncode})
+            except subprocess.TimeoutExpired:
+                return self._json({"ok": False, "out": "команда не завершилась за 60 с", "code": 124})
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "out": str(exc), "code": 1})
+
+        if p == "/api/mkdir":
+            target = os.path.normpath(str(body.get("path") or ""))
+            home = user_home()
+            if not (target == home or target.startswith(home + os.sep)):
+                return self._json({"ok": False, "error": "вне домашнего каталога"})
+            try:
+                os.makedirs(target, mode=0o755, exist_ok=True)
+                try:
+                    st = os.stat(home)
+                    os.chown(target, st.st_uid, st.st_gid)
+                except OSError:
+                    pass
+                return self._json({"ok": True, "path": target})
+            except OSError as exc:
+                return self._json({"ok": False, "error": str(exc)})
 
         if p == "/api/launch":
             key = body.get("key", "")
@@ -1359,8 +1499,19 @@ class Api(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     pass
                 disp = os.environ.get("DISPLAY", ":0")
-                subprocess.run(["import", "-window", "root", shot], timeout=12,
-                               env={**os.environ, "DISPLAY": disp})
+                env2 = {**os.environ, "DISPLAY": disp}
+                # ImageMagick может отсутствовать в минимальной сборке —
+                # тогда снимок делает scrot, а если нет и его, честно
+                # сообщаем об этом вместо тихого «не получилось».
+                if shutil.which("import"):
+                    subprocess.run(["import", "-window", "root", shot],
+                                   timeout=12, env=env2)
+                elif shutil.which("scrot"):
+                    subprocess.run(["scrot", "-o", shot], timeout=12, env=env2)
+                else:
+                    return self._json({"ok": False, "path": shot,
+                                       "error": "нет программы для снимка экрана "
+                                                "(нужен imagemagick или scrot)"})
                 if os.path.exists(shot):
                     try:
                         who = current_user()

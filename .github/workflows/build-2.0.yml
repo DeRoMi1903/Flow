@@ -88,8 +88,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${{ github.run_number }}"
-          # an existing tag must not fail the pipeline (re-runs share run numbers)
-          gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes || true
+          # Никаких «|| true» перед созданием: раньше цепочка
+          # «view && delete || true» могла проглотить ошибку, и релиз создавался
+          # пустым — только с shell.zip и без тега. Теперь удаление — отдельный
+          # шаг с явной проверкой, а создание обязано завершиться успешно.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes
+          fi
+          for f in out/Flow-2.0-beta-amd64.iso out/Flow-shell.zip out/SHA256SUMS.txt; do
+            if [ ! -s "$f" ]; then
+              echo "ОШИБКА: $f отсутствует или пуст — релиз не создаю" >&2
+              exit 1
+            fi
+          done
           gh release create "$TAG" \
             --title "Flow 2.0-beta — сборка #${{ github.run_number }}" \
             --notes "Автоматически собранный загрузочный образ Flow 2.0-beta (Debian 13 live).
@@ -99,6 +110,12 @@ jobs:
           **Как записать на флешку:** balenaEtcher, Rufus (режим DD) или Ventoy.
           **Учётные записи:** touch / touch, root / root — смените после первого входа." \
             out/Flow-2.0-beta-amd64.iso out/Flow-shell.zip out/SHA256SUMS.txt
+          # Проверяем, что ISO действительно прикреплён: пустой релиз уже
+          # случался, и его замечали только руками через полчаса.
+          if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -q 'iso'; then
+            echo "ОШИБКА: в релизе $TAG нет ISO" >&2
+            exit 1
+          fi
           {
             echo ""
             echo "Прямая ссылка: ${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG"

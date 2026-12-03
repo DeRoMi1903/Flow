@@ -68,6 +68,10 @@ CORE_PKGS=(
   python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
   xterm pcmanfm firefox-esr e2fsprogs xdg-utils
   kdialog zenity xdotool
+  # снимок экрана: оболочка зовёт `import` (ImageMagick). Без пакета
+  # кнопка «Снимок» падала с «No such file or directory: import», и это
+  # видел каждый, кто её нажимал. scrot — запасной вариант.
+  imagemagick scrot
   fonts-dejavu-core fonts-noto-core
   linux-image-amd64 initramfs-tools
   openssh-server

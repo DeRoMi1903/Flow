@@ -70,7 +70,8 @@ svg{flex:0 0 auto}
   background:var(--tb-bg); border-top:1px solid var(--c-border-strong);
   -webkit-backdrop-filter:blur(24px) saturate(160%); backdrop-filter:blur(24px) saturate(160%);
   box-shadow:var(--shadow-task);}
-.tb-inner{position:relative; display:flex; align-items:center; gap:2px; height:100%}
+.tb-inner{position:absolute; left:50%; transform:translateX(-50%);
+  display:flex; align-items:center; gap:2px; height:100%}
 .tb-app{position:relative; width:48px; height:44px; border-radius:6px; display:flex; align-items:center;
   justify-content:center; transition:background .12s}
 .tb-app:active{background:var(--c-pressed)}
@@ -385,7 +386,8 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
 
 /* toast */
 #toasts{position:fixed; right:18px; bottom:calc(var(--tb-h) + 14px); z-index:120; display:flex;
-  flex-direction:column; gap:10px; align-items:flex-end; pointer-events:none}
+  flex-direction:column; gap:10px; align-items:flex-end; pointer-events:none;
+  max-height:calc(100vh - var(--tb-h) - 24px); overflow:hidden}
 .toast{min-width:300px; max-width:380px; background:var(--c-flyout); color:var(--c-text);
   border:1px solid var(--c-flyout-border); border-radius:8px; box-shadow:var(--shadow-flyout);
   padding:14px 16px; display:flex; gap:12px; align-items:flex-start; animation:slidein .2s ease}
@@ -439,6 +441,9 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   .pinned{grid-template-columns:repeat(4,1fr)}
   .tb-app{width:42px}
   .tb-tray{padding:0 6px}
+  /* 800×480: по центру Пуск + приложения не помещаются рядом с треем,
+     поэтому блок уходит влево, но приложения остаются правее Пуска */
+  .tb-inner{left:0; transform:none; padding-left:6px}
   .exp-side{display:none}
   .appx-grid{grid-template-columns:1fr}
   .win{left:2vw !important; top:2vh !important; width:96vw !important; height:92vh !important}
@@ -451,7 +456,10 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   /* На 800x480 уведомление 380px шириной накрывало половину меню Пуска,
      включая кнопки приложений. Сужаем и прижимаем вправо, чтобы оставался
      доступ к интерфейсу. */
-  #toasts{right:8px; bottom:calc(var(--tb-h) + 6px); max-height:40vh; overflow:hidden}
+  #toasts{right:8px; bottom:calc(var(--tb-h) + 6px); max-height:36vh; overflow:hidden}
+  /* 800×480: окно не должно занимать весь экран — за ним не видно рабочего
+     стола, а уведомления наезжают на его содержимое */
+  .win{ max-width:calc(100vw - 16px); max-height:calc(100vh - var(--tb-h) - 16px) }
   .toast{min-width:0; max-width:250px; padding:9px 11px; gap:8px}
   .toast b{font-size:12.5px}
   .toast span{font-size:11.5px; line-height:1.45}
@@ -461,6 +469,142 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   .pin{min-height:64px}
   .pin span{font-size:11px}
 }
+
+/* ===== оконный менеджер: ручки, курсоры, фокус ===== */
+.win{ will-change:left, top, width, height }
+.win.focused{ box-shadow:0 28px 64px rgba(0,0,0,.42), 0 0 1px rgba(0,0,0,.4);
+  border-color:var(--c-border-strong) }
+.win.maxed{ border-radius:0; }
+
+/* ручки изменения размера: невидимые полоски по краям и углам */
+.win-rz{ position:absolute; z-index:5 }
+.rz-n { top:-3px; left:8px; right:8px; height:7px; cursor:ns-resize }
+.rz-s { bottom:-3px; left:8px; right:8px; height:7px; cursor:ns-resize }
+.rz-e { right:-3px; top:8px; bottom:8px; width:7px; cursor:ew-resize }
+.rz-w { left:-3px; top:8px; bottom:8px; width:7px; cursor:ew-resize }
+.rz-ne{ top:-3px; right:-3px; width:14px; height:14px; cursor:nesw-resize }
+.rz-nw{ top:-3px; left:-3px; width:14px; height:14px; cursor:nwse-resize }
+.rz-se{ bottom:-3px; right:-3px; width:14px; height:14px; cursor:nwse-resize }
+.rz-sw{ bottom:-3px; left:-3px; width:14px; height:14px; cursor:nesw-resize }
+
+/* пока тащим — не выделяем текст и не «залипаем» на кнопках */
+body.win-dragging{ user-select:none; cursor:default }
+body.win-dragging *{ pointer-events:none }
+body.win-dragging .win{ pointer-events:auto }
+
+/* заголовок окна: курсор-«ладонь» подсказывает, что его можно тянуть */
+.win-titlebar{ cursor:default }
+.win-titlebar .wt{ cursor:default }
+
+/* кнопки окна: свернуть и развернуть рядом с закрыть */
+.win-btns button.min svg, .win-btns button.max svg{ width:12px; height:12px }
+
+/* анимация появления: окно «всплывает», а не появляется рывком */
+.win.on{ animation:winIn .16s cubic-bezier(.2,.8,.3,1) }
+@keyframes winIn{
+  from{ transform:scale(.985); opacity:0 }
+  to{ transform:scale(1); opacity:1 }
+}
+
+
+/* ===== контекстное меню ===== */
+.ctx{ position:fixed; z-index:900; min-width:214px; padding:5px 0;
+  background:var(--c-win); border:1px solid var(--c-border-strong);
+  border-radius:9px; box-shadow:0 18px 44px rgba(0,0,0,.42);
+  animation:ctxIn .11s ease }
+@keyframes ctxIn{ from{ opacity:0; transform:translateY(-3px) scale(.99) } to{ opacity:1; transform:none } }
+.ctx-item{ display:block; width:100%; text-align:left; padding:9px 16px;
+  font-size:13px; color:var(--c-text); background:none; border:0; border-radius:0 }
+.ctx-item:hover:not(:disabled){ background:var(--c-hover) }
+.ctx-item:disabled{ color:var(--c-text-2); opacity:.55 }
+.ctx-sep{ height:1px; margin:5px 8px; background:var(--c-border) }
+
+/* иконки рабочего стола: их можно взять и переставить */
+.dicon{ touch-action:none }
+.dicon:active{ transform:scale(.97) }
+#desktop{ position:relative }
+
+
+/* ===== экранная клавиатура ===== */
+.kbd{ position:fixed; left:50%; transform:translateX(-50%); bottom:78px; z-index:880;
+  padding:10px; border-radius:14px; background:#161a22;
+  border:1px solid var(--c-border-strong); box-shadow:0 20px 48px rgba(0,0,0,.5);
+  animation:kbdIn .16s cubic-bezier(.2,.8,.3,1) }
+@keyframes kbdIn{ from{ opacity:0; transform:translate(-50%,10px) } to{ opacity:1; transform:translate(-50%,0) } }
+.kbd-row{ display:flex; gap:5px; margin-bottom:5px; justify-content:center }
+.kbd-key{ min-width:40px; height:40px; padding:0 10px; border-radius:8px;
+  background:var(--c-card); color:var(--c-text); border:1px solid var(--c-border);
+  font-size:15px; font-family:inherit; display:flex; align-items:center; justify-content:center;
+  cursor:pointer; -webkit-user-select:none; user-select:none }
+.kbd-key:hover{ background:var(--c-hover) }
+.kbd-key:active{ transform:scale(.94) }
+.kbd-key.wide{ min-width:58px; font-size:13px }
+.kbd-key.on{ background:var(--c-accent, #2563eb); color:#fff }
+.kbd-key.space{ min-width:260px }
+body.kbd-open .win-body{ padding-bottom:230px }
+
+
+/* ===== терминал ===== */
+#win-term{ }
+.term-body{ flex:1; display:flex; flex-direction:column; min-height:0;
+  background:#0a0f1a; margin:0; padding:0 }
+.term-out{ flex:1; overflow:auto; padding:12px 16px; font-family:"DejaVu Sans Mono",monospace;
+  font-size:13px; line-height:1.55; color:#cfd8e8; white-space:pre-wrap; word-break:break-word }
+.term-row{ }
+.term-row.cmd{ color:#7fd4f0; margin-top:6px }
+.term-row.err{ color:#f0a0a0 }
+.term-line{ display:flex; align-items:center; gap:8px; padding:10px 16px 14px;
+  border-top:1px solid rgba(255,255,255,.06) }
+.term-ps{ color:#48c8e8; font-family:monospace; font-size:14px; -webkit-user-select:none; user-select:none }
+#term-in{ flex:1; background:none; border:0; outline:none; color:#e8eefc;
+  font-family:"DejaVu Sans Mono",monospace; font-size:13px }
+#term-in::placeholder{ color:#4a5568 }
+.term-out::-webkit-scrollbar{ width:10px }
+.term-out::-webkit-scrollbar-thumb{ background:#2a3446; border-radius:5px }
+
+
+/* ===== анимации интерфейса =====
+   Раньше интерфейс менялся рывком: меню появлялось мгновенно, кнопки не
+   отвечали на наведение, окна исчезали без следа. Ниже — короткие движения
+   (100–180 мс), которых достаточно, чтобы понять, что происходит, и мало,
+   чтобы начать мешать. Всё отключается при системной настройке «меньше
+   движения» — так безопаснее для тех, кому анимация мешает. */
+
+/* вылетающие панели: Пуск, уведомления, быстрые настройки */
+.flyout{ transition:opacity .13s ease, transform .16s cubic-bezier(.2,.8,.3,1) }
+.flyout:not(.on){ transform:translateY(8px) scale(.995) }
+
+/* кнопки и плитки: мягкий отклик */
+.tb-app, .tb-tray, .tb-mini, .qs-tile, .ctx-item,
+.dicon .di, .pin, .rec-item{ transition:background .12s ease, transform .1s ease }
+.tb-app:active, .qs-tile:active, .dicon:active .di{ transform:scale(.94) }
+.qs-tile:hover, .pin:hover, .rec-item:hover{ background:var(--c-hover) }
+
+/* иконки рабочего стола: подпись подсвечивается при наведении */
+.dicon{ transition:transform .12s ease }
+.dicon:hover .dn{ color:var(--c-text) }
+.dicon .di{ transition:transform .14s cubic-bezier(.2,.8,.3,1) }
+.dicon:hover .di{ transform:translateY(-2px) }
+
+/* уведомления: появление с лёгким сдвигом */
+.toast{ animation:toastIn .22s cubic-bezier(.2,.8,.3,1) }
+@keyframes toastIn{ from{ opacity:0; transform:translateX(18px) } to{ opacity:1; transform:none } }
+
+/* переключение разделов настроек */
+.set-row, .set-section{ animation:fadeUp .16s ease }
+@keyframes fadeUp{ from{ opacity:0; transform:translateY(4px) } to{ opacity:1; transform:none } }
+
+/* окно закрывается так же мягко, как открывается */
+.win:not(.on){ transform:scale(.99); opacity:0 }
+
+/* подсветка активного элемента меню «Пуск» */
+.pin:focus-visible, .qs-tile:focus-visible, .tb-app:focus-visible{
+  outline:2px solid var(--c-accent, #2563eb); outline-offset:2px }
+
+@media (prefers-reduced-motion: reduce){
+  *{ animation-duration:.01ms !important; transition-duration:.01ms !important }
+}
+
 </style>
 </head>
 <body>
@@ -550,6 +694,10 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
     <button class="qs-tile" id="qs-term">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/></svg>
       Терминал
+    </button>
+    <button class="qs-tile" id="qs-kbd">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2" y="6" width="20" height="13" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+      Экранная клавиатура
     </button>
     <button class="qs-tile" id="qs-shot">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7l1.5-3h5L16 7"/><circle cx="12" cy="13" r="3.2"/></svg>
@@ -675,8 +823,9 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
 </div>
 
 <div class="win" id="win-setup">
-  <div class="win-title">
-    <div class="wt-left"><span class="wt-ic" id="setup-ic"></span><span>Установка Flow</span></div>
+  <div class="win-titlebar">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4h16v6H4z"/><path d="M4 14h16v6H4z"/><path d="M8 7h.01M8 17h.01"/></svg>
+    <div class="wt">Установка Flow</div>
     <div class="win-btns"><button class="close" data-close="win-setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   </div>
   <div class="win-body" id="setup-body" style="padding:20px 24px">
@@ -709,6 +858,21 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   </div>
 </div>
 
+
+<div class="win" id="win-term">
+  <div class="win-titlebar">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/></svg>
+    <div class="wt">Терминал</div>
+    <div class="win-btns"><button class="close" data-close="win-term"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  </div>
+  <div class="term-body">
+    <div class="term-out" id="term-out"></div>
+    <div class="term-line">
+      <span class="term-ps">$</span>
+      <input id="term-in" autocomplete="off" spellcheck="false" placeholder="введите команду…">
+    </div>
+  </div>
+</div>
 <div class="win" id="win-calc">
   <div class="win-titlebar">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8"/><path d="M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></svg>
@@ -898,7 +1062,7 @@ const APPS = {
   edge:   {nm:'Интернет',        ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><defs><linearGradient id="eg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0fd3d8"/><stop offset="1" stop-color="#0b64c9"/></linearGradient></defs><circle cx="12" cy="12" r="10" fill="url(#eg)"/><path d="M4 10c4.5-4 11-3.6 14.6.6 1.6 1.9 2 4.6 1 6.8" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>`, act:()=>openBrowser()},
   install:{nm:'Установка программ', ic:svgExe(28), act:()=>{openWin('win-install'); searchExe();}},
   settings:{nm:'Параметры',      ic:svgSettings(28), act:()=>openSettings()},
-  term:   {nm:'Терминал',        ic:svgTerm(28), act:()=>sysLaunch('terminal')},
+  term:   {nm:'Терминал',        ic:svgTerm(28), act:()=>openTerminal()},
   calc:   {nm:'Калькулятор',     ic:svgCalcIcon(28), act:()=>openWin('win-calc')},
   notes:  {nm:'Блокнот',         ic:svgNotes(28), act:()=>{openWin('notes-win'); loadNotes();}},
   update: {nm:'Обновления',      ic:svg('update',28), act:()=>{openSettings(); setTab('update'); runUpdate();}},
@@ -1176,28 +1340,114 @@ function toggleTheme(){ applyTheme(state.theme==='light'?'dark':'light'); }
 
 /* ---------- desktop icons ---------- */
 const DESK = [
-  {nm:'Этот компьютер', ic:svgFolder(44), act:()=>openWin('win-files')},
-  {nm:'Корзина', ic:`<svg width="44" height="44" viewBox="0 0 48 48"><path d="M12 14h24l-2 28a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3z" fill="#cde3f7" stroke="#9ab8d6" stroke-width="1.6"/><path d="M10 12h28" stroke="#9ab8d6" stroke-width="2" stroke-linecap="round"/><path d="M19 7h10v5H19z" fill="#e2eefb" stroke="#9ab8d6" stroke-width="1.6"/><path d="M20 22v14M24 22v14M28 22v14" stroke="#9ab8d6" stroke-width="1.6" stroke-linecap="round"/></svg>`, act:()=>toast('Корзина','Корзина пуста')},
-  {nm:'Документы', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Documents'));}},
-  {nm:'Загрузки',  ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Downloads'));}},
-  {nm:'Изображения', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Pictures'));}},
-  {nm:'Установить Flow', ic:svgDisk(44), act:()=>{
+  {id:'pc', nm:'Этот компьютер', ic:svgFolder(44), act:()=>openWin('win-files')},
+  {id:'trash', nm:'Корзина', ic:`<svg width="44" height="44" viewBox="0 0 48 48"><path d="M12 14h24l-2 28a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3z" fill="#cde3f7" stroke="#9ab8d6" stroke-width="1.6"/><path d="M10 12h28" stroke="#9ab8d6" stroke-width="2" stroke-linecap="round"/><path d="M19 7h10v5H19z" fill="#e2eefb" stroke="#9ab8d6" stroke-width="1.6"/><path d="M20 22v14M24 22v14M28 22v14" stroke="#9ab8d6" stroke-width="1.6" stroke-linecap="round"/></svg>`, act:()=>toast('Корзина','Корзина пуста')},
+  {id:'docs', nm:'Документы', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Documents'));}},
+  {id:'dl', nm:'Загрузки',  ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Downloads'));}},
+  {id:'pics', nm:'Изображения', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Pictures'));}},
+  {id:'setup', nm:'Установить Flow', ic:svgDisk(44), act:()=>{
       // leave the live desktop and hand the screen to the wizard
       fetch('/api/ui/open', {method:'POST',
         body: JSON.stringify({window:'installer-mode'})});
       location.href = '/install';
     }, liveOnly:true, setupEntry:true}
 ];
+/* ---------- рабочий стол ----------
+   Иконки можно двигать: место запоминается в localStorage и переживает
+   перезапуск. Сетка не привязывает — человек ставит ярлык туда, где ему
+   удобно, и система это не «исправляет» при следующей отрисовке.
+
+   «Установить Flow» существует только на live-загрузке. В установленной
+   системе этот ярлык — неверное обещание: устанавливать уже нечего,
+   а окно установщика открывает то же самое ещё раз.
+--------------------------------------------------------------------------- */
+let IS_LIVE = true;   // уточняется через /api/info при старте
+
+function deskPositions(){
+  try { return JSON.parse(localStorage.getItem('flow.desk.pos') || '{}'); }
+  catch(e){ return {}; }
+}
+function saveDeskPositions(p){
+  try { localStorage.setItem('flow.desk.pos', JSON.stringify(p)); } catch(e){}
+}
+
 function renderDesktopDesktop(){
   const d = $('#desktop'); d.innerHTML='';
-  DESK.forEach(x=>{
+  const pos = deskPositions();
+
+  DESK.forEach(x => {
+    if (x.liveOnly && !IS_LIVE) return;      // установленная система не предлагает установку
+
     const b = el('button','dicon');
+    b.dataset.id = x.id || x.nm;
     if (x.liveOnly) b.dataset.liveOnly = '1';
     b.innerHTML = `<div class="di">${x.ic}</div><div class="dn">${x.nm}</div>`;
-    b.addEventListener('click', x.act);
+
+    // --- место из памяти
+    const p = pos[b.dataset.id];
+    if (p){
+      b.style.position = 'absolute';
+      b.style.left = p.x + 'px';
+      b.style.top  = p.y + 'px';
+    }
     d.appendChild(b);
+
+    // --- перетаскивание: pointer-события одинаково понимают мышь и палец
+    let st = null;
+    b.addEventListener('pointerdown', e => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const r = b.getBoundingClientRect();
+      st = { sx:e.clientX, sy:e.clientY, ox:r.left, oy:r.top, moved:false };
+      b.setPointerCapture(e.pointerId);
+    });
+    b.addEventListener('pointermove', e => {
+      if (!st) return;
+      const dx = e.clientX - st.sx, dy = e.clientY - st.sy;
+      if (!st.moved && Math.abs(dx) + Math.abs(dy) > 4) st.moved = true;
+      if (!st.moved) return;
+      const dr = d.getBoundingClientRect();
+      let nx = st.ox - dr.left + dx;
+      let ny = st.oy - dr.top  + dy;
+      // не выходим за пределы рабочего стола
+      nx = Math.max(4, Math.min(nx, dr.width  - b.offsetWidth  - 4));
+      ny = Math.max(4, Math.min(ny, dr.height - b.offsetHeight - 4));
+      b.style.position = 'absolute';
+      b.style.left = nx + 'px';
+      b.style.top  = ny + 'px';
+      b.dataset.moved = '1';
+    });
+    b.addEventListener('pointerup', e => {
+      if (!st) return;
+      const moved = st.moved;
+      st = null;
+      try { b.releasePointerCapture(e.pointerId); } catch(err){}
+      if (moved){
+        const cur = deskPositions();
+        cur[b.dataset.id] = { x: parseInt(b.style.left) || 0,
+                              y: parseInt(b.style.top)  || 0 };
+        saveDeskPositions(cur);
+      }
+    });
+
+    // --- обычный клик открывает приложение (если это не перетаскивание)
+    b.addEventListener('click', () => {
+      if (b.dataset.moved){ delete b.dataset.moved; return; }
+      x.act();
+    });
   });
 }
+
+/* Стартовая проверка: live или установленная система.
+   От этого зависит, есть ли на столе «Установить Flow» и «Магазин». */
+(async () => {
+  try {
+    const d = await api('/api/info');
+    if (d && typeof d.installed === 'boolean'){
+      IS_LIVE = !d.installed;
+      renderDesktopDesktop();
+    }
+  } catch(e){}
+})();
 
 /* ---------- taskbar ---------- */
 const TB = ['files','edge','install','settings','term'];
@@ -1325,6 +1575,8 @@ $('#tray-qs').addEventListener('click', e=>{
   syncQs();
 });
 $('#tray-notif').addEventListener('click', ()=>{ toggleFly('notif'); renderCalendar(); });
+const kbdBtn = $('#qs-kbd');
+if (kbdBtn) kbdBtn.addEventListener('click', () => { closeFlies(); KBD.toggle(); });
 /* Search matches the visible Russian name *and* the latin id/keywords, so both
    "кальк" and "calc" find the calculator (xdotool/IME users type latin). */
 const SEARCH_ALIASES = {
@@ -1433,6 +1685,7 @@ function openWin(id){
   if (id==='win-setup' && !w.dataset.size){ sizeWin(w, 720, 560); }
   if (id==='win-calc') placeSmall(w, 330, 500);
   if (id==='notes-win') sizeWin(w, 640, 480);
+  if (id==='win-term' && !w.dataset.size) sizeWin(w, 760, 460);
   if (id==='viewer') sizeWin(w, 820, 560);
   if (id==='win-games' && !w.dataset.size) sizeWin(w, 760, 560);
   if (id==='win-game') sizeWin(w, Math.min(1000, window.innerWidth-40), window.innerHeight-96);
@@ -1473,6 +1726,527 @@ document.querySelectorAll('[data-close]').forEach(b=>{
   b.addEventListener('click', ()=>document.getElementById(b.dataset.close).classList.remove('on'));
 });
 $('#show-desktop').addEventListener('click', ()=>document.querySelectorAll('.win.on').forEach(w=>w.classList.remove('on')));
+
+
+/* ---------- оконный менеджер ----------
+   Раньше окна открывались в жёстко заданной точке и на этом всё заканчивалось:
+   сдвинуть окно было нельзя, размер изменить тоже, а заголовок был просто
+   надписью. Свернуть — только через «Свернуть все окна».
+
+   Здесь три вещи, которых ждёт человек от окна: перетащить за заголовок,
+   потянуть за край, свернуть/развернуть кнопкой. Всё делается на pointer-
+   событиях: они одинаково работают и для мыши, и для пальца на сенсоре.
+--------------------------------------------------------------------------- */
+
+const WM = (() => {
+  const MIN_W = 280, MIN_H = 180;
+  const TASKBAR = 56;          // высота панели задач
+  let drag = null;             // { win, mode, sx, sy, ox, oy, ow, oh }
+  let zTop = 70;
+
+  function clampWin(w){
+    const vw = window.innerWidth, vh = window.innerHeight - TASKBAR;
+    let left = parseFloat(w.style.left) || 0;
+    let top  = parseFloat(w.style.top)  || 0;
+    const ww = w.offsetWidth, wh = w.offsetHeight;
+    // окно не должно уезжать за край: за него нечем будет зацепиться
+    left = Math.max(-ww + 120, Math.min(left, vw - 120));
+    top  = Math.max(0, Math.min(top, vh - 40));
+    w.style.left = left + 'px';
+    w.style.top  = top + 'px';
+  }
+
+  function focusWin(w){
+    document.querySelectorAll('.win.on').forEach(x => x.classList.remove('focused'));
+    w.classList.add('focused');
+    w.style.zIndex = ++zTop;
+  }
+
+  function startDrag(e, w, mode){
+    if (e.button !== undefined && e.button !== 0) return;
+    const r = w.getBoundingClientRect();
+    drag = { win: w, mode, sx: e.clientX, sy: e.clientY,
+             ox: r.left, oy: r.top, ow: r.width, oh: r.height };
+    focusWin(w);
+    document.body.classList.add('win-dragging');
+    try { w.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  }
+
+  function onMove(e){
+    if (!drag) return;
+    const { win, mode, sx, sy, ox, oy, ow, oh } = drag;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    const vw = window.innerWidth, vh = window.innerHeight - TASKBAR;
+
+    if (mode === 'move'){
+      let left = ox + dx, top = oy + dy;
+      // Окно не должно уезжать за края: за него нечем будет зацепиться,
+      // и человек решит, что программа пропала. Слева и сверху оставляем
+      // полосу заголовка, справа — немного ширины.
+      const ww = win.offsetWidth;
+      left = Math.max(-(ww - 120), Math.min(left, vw - 120));
+      top  = Math.max(0, Math.min(top, vh - 40));
+      win.style.left = Math.round(left) + 'px';
+      win.style.top  = Math.round(top)  + 'px';
+      return;
+    }
+
+    // resize: dir — любая комбинация n/s/e/w
+    let left = ox, top = oy, width = ow, height = oh;
+    if (mode.includes('e')) width  = Math.max(MIN_W, ow + dx);
+    if (mode.includes('s')) height = Math.max(MIN_H, oh + dy);
+    if (mode.includes('w')){
+      const w2 = Math.max(MIN_W, ow - dx);
+      left = ox + (ow - w2); width = w2;
+    }
+    if (mode.includes('n')){
+      const h2 = Math.max(MIN_H, oh - dy);
+      top = Math.max(0, oy + (oh - h2)); height = h2;
+    }
+    width  = Math.min(width,  vw - left);
+    height = Math.min(height, vh - top);
+    win.style.left = Math.round(left) + 'px';
+    win.style.top  = Math.round(top) + 'px';
+    win.style.width = Math.round(width) + 'px';
+    win.style.height = Math.round(height) + 'px';
+  }
+
+  function endDrag(e){
+    if (!drag) return;
+    try { drag.win.releasePointerCapture(e.pointerId); } catch (err) {}
+    drag = null;
+    document.body.classList.remove('win-dragging');
+  }
+
+  document.addEventListener('pointermove', onMove);
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+
+  /* заголовок каждого окна получает: перетаскивание, двойной клик
+     (развернуть/восстановить) и три кнопки справа */
+  const SZ = { min:'—', max:'□', close:'✕' };
+
+  function enhance(w){
+    if (w.dataset.wm) return;
+    w.dataset.wm = '1';
+
+    const bar = w.querySelector('.win-titlebar');
+    if (!bar) return;
+
+    // --- перетаскивание за заголовок
+    bar.addEventListener('pointerdown', e => {
+      if (e.target.closest('.win-btns')) return;   // кнопки — не зона перетаскивания
+      startDrag(e, w, 'move');
+    });
+
+    // --- двойной клик по заголовку: развернуть / вернуть
+    bar.addEventListener('dblclick', e => {
+      if (e.target.closest('.win-btns')) return;
+      toggleMax(w);
+    });
+
+    // --- кнопки: свернуть, развернуть, закрыть
+    let btns = bar.querySelector('.win-btns');
+    if (!btns){
+      btns = document.createElement('div');
+      btns.className = 'win-btns';
+      bar.appendChild(btns);
+    }
+    if (!btns.querySelector('.min')){
+      const bMin = document.createElement('button');
+      bMin.className = 'min'; bMin.title = 'Свернуть';
+      bMin.innerHTML = '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"><path d="M6 12h12"/></svg>';
+      bMin.addEventListener('click', ev => { ev.stopPropagation(); minimize(w); });
+      btns.insertBefore(bMin, btns.firstChild);
+    }
+    if (!btns.querySelector('.max')){
+      const bMax = document.createElement('button');
+      bMax.className = 'max'; bMax.title = 'Развернуть';
+      bMax.innerHTML = '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="1.5"/></svg>';
+      bMax.addEventListener('click', ev => { ev.stopPropagation(); toggleMax(w); });
+      const closeB = btns.querySelector('.close');
+      btns.insertBefore(bMax, closeB || null);
+    }
+
+    // --- ручки изменения размера по краям и углам
+    ['n','s','e','w','ne','nw','se','sw'].forEach(dir => {
+      const h = document.createElement('div');
+      h.className = 'win-rz rz-' + dir;
+      h.addEventListener('pointerdown', e => { e.stopPropagation(); startDrag(e, w, dir); });
+      w.appendChild(h);
+    });
+
+    // --- клик по окну поднимает его наверх
+    w.addEventListener('pointerdown', () => focusWin(w), true);
+  }
+
+  let maxed = new WeakMap();
+
+  function toggleMax(w){
+    if (maxed.has(w)){
+      const st = maxed.get(w);
+      w.style.left = st.left; w.style.top = st.top;
+      w.style.width = st.width; w.style.height = st.height;
+      maxed.delete(w);
+      w.classList.remove('maxed');
+      return;
+    }
+    maxed.set(w, { left:w.style.left, top:w.style.top,
+                   width:w.style.width, height:w.style.height });
+    w.classList.add('maxed');
+    w.style.left = '0px';
+    w.style.top = '0px';
+    w.style.width = window.innerWidth + 'px';
+    w.style.height = (window.innerHeight - TASKBAR) + 'px';
+  }
+
+  function minimize(w){
+    w.classList.remove('on');
+    // отдаём «Свернуть все» тот же смысл: окно вернётся из панели задач
+  }
+
+  function scan(){
+    document.querySelectorAll('.win').forEach(enhance);
+  }
+
+  // новые окна появляются динамически — следим за DOM
+  new MutationObserver(scan).observe(document.body, { childList:true, subtree:true });
+  scan();
+
+  // при изменении размера окна браузера развёрнутые окна подстраиваются
+  window.addEventListener('resize', () => {
+    document.querySelectorAll('.win.maxed').forEach(w => {
+      w.style.width = window.innerWidth + 'px';
+      w.style.height = (window.innerHeight - TASKBAR) + 'px';
+    });
+  });
+
+  return { focusWin, toggleMax, minimize, scan };
+})();
+
+
+/* ---------- контекстное меню ----------
+   Правый клик по рабочему столу раньше не делал ничего: ни обновить,
+   ни создать папку, ни сменить обои. На сенсоре правый клик — это
+   долгое нажатие (500 мс), поэтому меню открывается и от него.
+--------------------------------------------------------------------------- */
+const ctxMenu = (() => {
+  let box = null;
+
+  function close(){
+    if (box){ box.remove(); box = null; }
+  }
+
+  function item(label, fn, disabled){
+    const b = el('button','ctx-item');
+    b.textContent = label;
+    if (disabled) b.disabled = true;
+    else b.addEventListener('click', () => { close(); fn(); });
+    return b;
+  }
+
+  function open(x, y, items){
+    close();
+    box = el('div','ctx');
+    box.id = 'ctx-menu';
+    items.forEach(it => {
+      if (it === '-'){ box.appendChild(el('div','ctx-sep')); return; }
+      box.appendChild(item(it[0], it[1], it[2]));
+    });
+    document.body.appendChild(box);
+
+    // не даём меню вылезти за край экрана
+    const r = box.getBoundingClientRect();
+    const vw = window.innerWidth, vh = window.innerHeight;
+    box.style.left = Math.min(x, vw - r.width  - 6) + 'px';
+    box.style.top  = Math.min(y, vh - r.height - 6) + 'px';
+  }
+
+  document.addEventListener('pointerdown', e => {
+    if (box && !box.contains(e.target)) close();
+  });
+  window.addEventListener('blur', close);
+
+  return { open, close };
+})();
+
+/* меню пустого места на рабочем столе */
+function deskMenu(x, y){
+  ctxMenu.open(x, y, [
+    ['Обновить', () => renderDesktopDesktop()],
+    '-',
+    ['Создать папку', () => createDeskFolder()],
+    ['Открыть терминал', () => openTerminal()],
+    '-',
+    ['Сменить фон', () => openSettings()],
+    ['Параметры экрана', () => { openSettings(); setTab('system'); }],
+    '-',
+    ['О системе', () => { openSettings(); setTab('about'); }],
+  ]);
+}
+
+/* меню самой иконки */
+function iconMenu(x, y, node, entry){
+  ctxMenu.open(x, y, [
+    ['Открыть', () => entry.act()],
+    '-',
+    ['Переименовать', () => renameDeskIcon(node, entry), true],
+    ['Вернуть на место', () => {
+      const cur = deskPositions();
+      delete cur[node.dataset.id];
+      saveDeskPositions(cur);
+      renderDesktopDesktop();
+    }],
+  ]);
+}
+
+function createDeskFolder(){
+  const name = prompt('Название папки:', 'Новая папка');
+  if (!name) return;
+  api('/api/mkdir', { path: H(name) }).then(r => {
+    if (r && r.ok !== false) toast('Рабочий стол', 'Папка «' + name + '» создана');
+    else toast('Рабочий стол', 'Не удалось создать папку', true);
+  }).catch(() => toast('Рабочий стол', 'Не удалось создать папку', true));
+}
+
+function renameDeskIcon(node, entry){
+  const name = prompt('Новое название:', entry.nm);
+  if (!name || name === entry.nm) return;
+  entry.nm = name;
+  node.querySelector('.dn').textContent = name;
+}
+
+/* правый клик и долгое нажатие на рабочем столе */
+(function(){
+  const d = document.getElementById('desktop');
+  if (!d) return;
+  let pressTimer = null, pressAt = null;
+
+  d.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const icon = e.target.closest('.dicon');
+    if (icon){
+      const entry = DESK.find(x => x.id === icon.dataset.id ||
+                                   x.nm === icon.dataset.id);
+      if (entry) return iconMenu(e.clientX, e.clientY, icon, entry);
+    }
+    if (e.target === d || e.target.closest('#desktop') === d) deskMenu(e.clientX, e.clientY);
+  });
+
+  // долгое нажатие пальцем
+  d.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    pressAt = { x:e.clientX, y:e.clientY };
+    pressTimer = setTimeout(() => {
+      const icon = e.target.closest('.dicon');
+      if (icon){
+        const entry = DESK.find(x => x.id === icon.dataset.id);
+        if (entry) return iconMenu(pressAt.x, pressAt.y, icon, entry);
+      }
+      deskMenu(pressAt.x, pressAt.y);
+    }, 500);
+  });
+  ['pointerup','pointermove','pointercancel'].forEach(ev =>
+    d.addEventListener(ev, () => { if (pressTimer){ clearTimeout(pressTimer); pressTimer = null; } }));
+})();
+
+
+/* ---------- экранная клавиатура ----------
+   Нужна ровно там, где нет физической: планшет, панель на стене, сломанная
+   клавиатура ноутбука. Раньше её не было вовсе, и Блокнот на такой машине
+   был бесполезен: набирать текст нечем.
+
+   Это не системная xvkbd: та рисует X-окно поверх WebKit и отдаёт нажатия
+   не в тот контекст. Здесь клавиши просто вставляют символ в то поле, что
+   сейчас в фокусе, — работает с любым input и textarea оболочки.
+--------------------------------------------------------------------------- */
+const KBD = (() => {
+  const ROWS = [
+    ['й','ц','у','к','е','н','г','ш','щ','з','х','ъ'],
+    ['ф','ы','в','а','п','р','о','л','д','ж','э'],
+    ['я','ч','с','м','и','т','ь','б','ю','ё'],
+  ];
+  let host = null, shift = false, opened = false;
+
+  function target(){
+    const a = document.activeElement;
+    if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') && !a.disabled)
+      return a;
+    return null;
+  }
+
+  function typeChar(ch){
+    const t = target();
+    if (!t) return;
+    const value = (shift ? ch.toUpperCase() : ch);
+    const start = t.selectionStart ?? t.value.length;
+    const end   = t.selectionEnd   ?? t.value.length;
+    t.value = t.value.slice(0, start) + value + t.value.slice(end);
+    const pos = start + value.length;
+    try { t.setSelectionRange(pos, pos); } catch(e){}
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function key(kind){
+    const t = target();
+    if (!t) return;
+    if (kind === 'back'){
+      const start = t.selectionStart ?? 0, end = t.selectionEnd ?? 0;
+      if (start !== end){
+        t.value = t.value.slice(0, start) + t.value.slice(end);
+        try { t.setSelectionRange(start, start); } catch(e){}
+      } else if (start > 0){
+        t.value = t.value.slice(0, start-1) + t.value.slice(start);
+        try { t.setSelectionRange(start-1, start-1); } catch(e){}
+      }
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    if (kind === 'enter'){
+      const start = t.selectionStart ?? t.value.length;
+      t.value = t.value.slice(0, start) + '\n' + t.value.slice(start);
+      try { t.setSelectionRange(start+1, start+1); } catch(e){}
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    if (kind === 'space'){ typeChar(' '); return; }
+    if (kind === 'shift'){ shift = !shift; render(); return; }
+    if (kind === 'hide'){ close(); return; }
+    if (kind === 'clear'){ t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); }
+  }
+
+  function btn(label, onAct, cls){
+    const b = el('button', 'kbd-key' + (cls ? ' ' + cls : ''));
+    b.textContent = label;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); });  // не отбирать фокус у поля
+    b.addEventListener('click', e => { e.preventDefault(); onAct(); });
+    return b;
+  }
+
+  function render(){
+    if (!host) return;
+    host.innerHTML = '';
+    ROWS.forEach((row, i) => {
+      const r = el('div','kbd-row');
+      if (i === 2){
+        r.appendChild(btn(shift ? '⇧ вкл' : '⇧', () => key('shift'), 'wide' + (shift ? ' on' : '')));
+      }
+      row.forEach(ch => r.appendChild(btn(shift ? ch.toUpperCase() : ch, () => typeChar(ch))));
+      if (i === 0) r.appendChild(btn('⌫', () => key('back'), 'wide'));
+      if (i === 1) r.appendChild(btn('⏎', () => key('enter'), 'wide'));
+      host.appendChild(r);
+    });
+    const last = el('div','kbd-row');
+    last.appendChild(btn('Пробел', () => key('space'), 'space'));
+    last.appendChild(btn('Скрыть', () => key('hide'), 'wide'));
+    host.appendChild(last);
+  }
+
+  function open(){
+    if (opened) return;
+    opened = true;
+    host = el('div','kbd');
+    host.id = 'kbd';
+    render();
+    document.body.appendChild(host);
+    document.body.classList.add('kbd-open');
+  }
+
+  function close(){
+    if (!opened) return;
+    opened = false;
+    if (host) host.remove();
+    host = null;
+    document.body.classList.remove('kbd-open');
+    if (typeof closeFlies === 'function') closeFlies();
+  }
+
+  function toggle(){ opened ? close() : open(); }
+
+  // на сенсоре клавиатура должна появляться сама при касании поля ввода
+  document.addEventListener('focusin', e => {
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')){
+      if (t.type === 'range' || t.type === 'checkbox') return;
+      // на настольном компьютере с настоящей клавиатурой она мешает
+      if (window.matchMedia('(pointer: coarse)').matches) open();
+    }
+  });
+
+  return { open, close, toggle };
+})();
+
+
+/* ---------- терминал ----------
+   Своё окно вместо внешнего xterm: тот открывался поверх оболочки, без
+   оформления Flow, со своей рамкой и своими шрифтами. Здесь история команд,
+   вывод и подсказка — всё внутри окна, которое можно двигать и растягивать
+   как любое другое.
+--------------------------------------------------------------------------- */
+const termState = { history: [], hpos: -1, cwd: '~' };
+
+function termPrint(text, cls){
+  const out = document.getElementById('term-out');
+  if (!out) return;
+  const line = el('div', 'term-row' + (cls ? ' ' + cls : ''));
+  line.textContent = text;
+  out.appendChild(line);
+  out.scrollTop = out.scrollHeight;
+}
+
+async function termRun(cmd){
+  if (!cmd.trim()) return;
+  termPrint('$ ' + cmd, 'cmd');
+  termState.history.push(cmd);
+  termState.hpos = termState.history.length;
+  try {
+    const r = await api('/api/shell', { cmd });
+    if (r && r.out) termPrint(r.out.replace(/\s+$/, ''));
+    else if (r && r.code) termPrint('код возврата ' + r.code, 'err');
+  } catch(e){
+    termPrint('не удалось выполнить: ' + e, 'err');
+  }
+}
+
+function openTerminal(){
+  openWin('win-term');
+  const inp = document.getElementById('term-in');
+  if (inp){
+    inp.focus();
+    if (!document.getElementById('term-out').childElementCount && !termState.greeted){
+      termState.greeted = true;
+      termPrint('Flow 2.0-beta · терминал');
+      termPrint('Введите команду и нажмите Enter. ↑ — история.');
+    }
+  }
+  if (!termState.wired){
+    termState.wired = true;
+    const input = document.getElementById('term-in');
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter'){
+        const cmd = input.value;
+        input.value = '';
+        termRun(cmd);
+      } else if (e.key === 'ArrowUp'){
+        if (termState.hpos > 0){
+          termState.hpos--;
+          input.value = termState.history[termState.hpos] || '';
+        }
+        e.preventDefault();
+      } else if (e.key === 'ArrowDown'){
+        if (termState.hpos < termState.history.length - 1){
+          termState.hpos++;
+          input.value = termState.history[termState.hpos] || '';
+        } else {
+          termState.hpos = termState.history.length;
+          input.value = '';
+        }
+        e.preventDefault();
+      }
+    });
+  }
+}
 
 /* ---------- settings app ---------- */
 let setTabName = 'system';
@@ -1905,7 +2679,26 @@ $('#user-chip').addEventListener('click', async ()=>{
 async function pollStatus(){
   const s = await api('/api/status');
   if (s && typeof s === 'object'){
-    if (s.volume!=null){ const v=$('#qs-vol'); v.value=s.volume; setSliderPercent(v); }
+    if (s.has_audio === false){
+      // На машине без звукового устройства ползунок громкости — обман:
+      // двигать нечего. Показываем это прямо, а не «60 %», как раньше.
+      const v = $('#qs-vol');
+      if (v && !v.dataset.off){
+        v.dataset.off = '1';
+        v.disabled = true;
+        v.value = 0;
+        setSliderPercent(v);
+        const box = v.closest('.qs-slider');
+        if (box){
+          box.style.opacity = '.45';
+          box.title = 'Звуковое устройство не найдено';
+        }
+      }
+    } else if (s.has_audio === true){
+      const v = $('#qs-vol');
+      if (v && v.dataset.off){ delete v.dataset.off; v.disabled = false; }
+      if (s.volume!=null){ v.value=s.volume; setSliderPercent(v); }
+    } else if (s.volume!=null){ const v=$('#qs-vol'); v.value=s.volume; setSliderPercent(v); }
     if (s.brightness!=null){ const b=$('#qs-brg'); b.value=s.brightness; setSliderPercent(b); }
     if (s.battery!=null){
       $('#qs-bat-txt').textContent = `Батарея ${s.battery}%${s.charging?' (зарядка)':''}`;
