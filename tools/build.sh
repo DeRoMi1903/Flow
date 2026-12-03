@@ -3,7 +3,7 @@
 # TactOS — ISO builder.
 #
 # Usage (on any Debian/Ubuntu machine, root required):
-#     sudo ./build.sh            # full build -> ../TactOS-1.0-amd64.iso
+#     sudo ./build.sh            # full build -> ../TactOS-2.0-beta-amd64.iso
 #     sudo ./build.sh --deps     # install host dependencies first (Debian)
 #
 # Requirements: debootstrap, squashfs-tools, xorriso, isolinux, syslinux,
@@ -14,7 +14,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${OUT_DIR:-$PROJECT_DIR/out}"
 WORK_DIR="${WORK_DIR:-$PROJECT_DIR/work}"
-ISO_NAME="${ISO_NAME:-TactOS-1.0-amd64.iso}"
+ISO_NAME="${ISO_NAME:-TactOS-2.0-beta-amd64.iso}"
 VOLUME_LABEL="TACTOS"
 SUITE="trixie"                       # Debian 13
 MIRROR="https://deb.debian.org/debian"

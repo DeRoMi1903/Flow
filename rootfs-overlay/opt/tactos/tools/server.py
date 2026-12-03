@@ -21,7 +21,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
-VERSION = "1.0.0"
+VERSION = "2.0-beta"
 CODENAME = "Takt"
 WEB_DIR = "/opt/tactos/shell/web"
 NOTES_FILE = "/home/touch/.tactos/notes.txt"

@@ -4,7 +4,7 @@
 # make qemu    — проверить собранный ISO в виртуальной машине
 # make clean   — удалить артефакты сборки
 
-ISO   ?= out/TactOS-1.0-amd64.iso
+ISO   ?= out/TactOS-2.0-beta-amd64.iso
 WORK  ?= work
 
 .PHONY: iso deps qemu clean

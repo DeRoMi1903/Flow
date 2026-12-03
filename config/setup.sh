@@ -437,7 +437,7 @@ chown -R touch:touch /home/touch
 
 cat > /etc/issue <<'EOF'
 
-  TactOS 1.0 «Такт» — touch-first Linux
+  TactOS 2.0 «Такт» (beta) — touch-first Linux
   Логин: touch   Пароль: touch
   (после входа в консоль автоматически запустится графический интерфейс)
 

@@ -16,7 +16,7 @@ sudo ./tools/build.sh --deps     # только Debian/Ubuntu: доустано�
 sudo ./tools/build.sh            # полная сборка ISO (или: make iso)
 ```
 
-Результат: `out/TactOS-1.0-amd64.iso` (~1.5–2.5 ГБ).
+Результат: `out/TactOS-2.0-beta-amd64.iso` (~1.5–2.5 ГБ).
 Время: 15–40 минут, в зависимости от канала.
 
 Нужно ~8 ГБ свободного места. На других дистрибутивах поставьте пакеты:
@@ -40,7 +40,7 @@ sudo ./tools/build.sh            # полная сборка ISO (или: make i
 ## Запись на флешку
 
 ```bash
-sudo dd if=out/TactOS-1.0-amd64.iso of=/dev/sdX bs=8M status=progress oflag=sync
+sudo dd if=out/TactOS-2.0-beta-amd64.iso of=/dev/sdX bs=8M status=progress oflag=sync
 ```
 
 `sdX` — ваша флешка (НЕ раздел `sdX1`; проверьте через `lsblk`).

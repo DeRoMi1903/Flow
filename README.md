@@ -1,4 +1,4 @@
-# TactOS 1.0 «Такт» — touch-first Linux с полностью своим интерфейсом
+# TactOS 2.0-beta «Такт» — touch-first Linux с полностью своим интерфейсом
 
 Настоящая Linux-система (Debian 13, x86_64), собранная «с нуля»: свой сенсорный
 интерфейс, живая загрузка с ISO (без установки на диск, всё в RAM-overlay),
@@ -90,7 +90,7 @@ overlay), диск не трогает. Нужно сохранять измен
 ```bash
 cd tactos
 sudo ./tools/build.sh --deps   # Linux (Debian/Ubuntu): доустановит инструменты
-sudo ./tools/build.sh          # ~15–40 мин → out/TactOS-1.0-amd64.iso
+sudo ./tools/build.sh          # ~15–40 мин → out/TactOS-2.0-beta-amd64.iso
 ```
 
 **Без своего ПК:** загрузите папку в GitHub-репозиторий и запустите
@@ -100,7 +100,7 @@ sudo ./tools/build.sh          # ~15–40 мин → out/TactOS-1.0-amd64.iso
 ### 2. Записать на флешку
 
 ```bash
-sudo dd if=out/TactOS-1.0-amd64.iso of=/dev/sdX bs=8M status=progress oflag=sync
+sudo dd if=out/TactOS-2.0-beta-amd64.iso of=/dev/sdX bs=8M status=progress oflag=sync
 ```
 или balenaEtcher / Rufus (DD-режим) / Ventoy. Флешка ≥ 4 ГБ.
 
