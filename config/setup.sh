@@ -221,6 +221,16 @@ EOF
 cp /etc/skel/.xinitrc /etc/skel/.xsession
 chmod 755 /etc/skel/.xinitrc /etc/skel/.xsession
 
+# Вход в консоли (tty2) под любой учёткой поднимает графический сеанс —
+# ровно так же, как это делал старый ~/.bash_profile зашитого пользователя,
+# но теперь шаблон достаётся каждому, кого создаст useradd -m.
+cat > /etc/skel/.bash_profile <<'EOF'
+# TactOS: интерактивный вход на графической консоли поднимает сеанс
+if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
+    exec /usr/local/bin/tactos-launch
+fi
+EOF
+
 # Allow the unprivileged console user to start X. Without this Xorg refuses:
 # "Only console users are allowed to run the X server".
 mkdir -p /etc/X11
@@ -317,17 +327,23 @@ GRUB_RECORDFAIL_TIMEOUT=1
 GRUBTAIL
 
 
-# autologin touch on VT1 (console -> startx -> touch shell)
+# tty1 принадлежит сеансу TactOS через собственный юнит (tactos-session.service),
+# а не через getty+login+bash: раньше сеанс поднимался из ~/.bash_profile
+# зашитого пользователя, то есть был жёстко привязан к имени. Теперь цепочки
+# «agetty → login → bash → startx» нет вообще, а значит нечему и падать
+# с «Authentication failure».
 mkdir -p /etc/systemd/system/getty@tty1.service.d
-# Auto-login WITHOUT agetty/login.
-# The stock chain (agetty --autologin -> login -f -> PAM) printed
-# "Authentication failure" on the live image and never let the user in.
-# tactos-autologin does the same job (tty ownership, clean env, drop privileges,
-# exec the login shell) and cannot fail on PAM.
-# Сам drop-in создаётся ниже, в блоке «защита от чужого автовхода»:
-# там же объяснено, почему это должен быть именно /etc, а не /run.
+# Пустой drop-in — страховка от чужого автовхода из /run/generator
+# (его пишет live-config): getty@tty1 отключён, но если кто-то попытается
+# его запустить, ExecStart перебит и консоль не отберут.
+cat > /etc/systemd/system/getty@tty1.service.d/zz-tactos-autologin.conf <<'EOF'
+[Service]
+# tty1 занят графическим сеансом TactOS; getty здесь не нужен.
+ExecStart=
+ExecStart=/bin/true
+EOF
 # tty2 keeps the stock Debian getty as a rescue console: typing a password
-# works (only the -f auto-login path is broken), so the user can always get in.
+# works, so the user can always get in and repair the system.
 systemctl enable getty@tty2.service >/dev/null 2>&1 || true
 
 # --- вход и защита от чужого автовхода ---------------------------------------
@@ -369,7 +385,8 @@ systemctl enable bluetooth   >/dev/null 2>&1 || true
 systemctl enable cups        >/dev/null 2>&1 || true
 systemctl enable tactos.service >/dev/null 2>&1 || true
 systemctl enable actdbus.service >/dev/null 2>&1 || true
-systemctl enable getty@tty1.service >/dev/null 2>&1 || true
+systemctl disable getty@tty1.service >/dev/null 2>&1 || true
+systemctl enable tactos-session.service >/dev/null 2>&1 || true
 systemctl enable ssh.service >/dev/null 2>&1 || true
 ssh-keygen -A >/dev/null 2>&1 || true
 systemctl mask lightdm gdm3 sddm display-manager 2>/dev/null >/dev/null || true
@@ -383,6 +400,22 @@ chmod 755 /usr/local/bin/tactos-*
 
 # ---------------------------------------------------------------- plymouth
 # Загрузочная заставка: тёмный экран, логотип TactOS, прогресс-бар с процентами.
+# Экран загрузки принадлежит Plymouth: пока он жив, текста на консоли не
+# видно. show-splash/permissions — servce, который рисует заставку сразу
+# после загрузки ядра и не отдаёт экран тексту.
+cat > /etc/plymouth/plymouthd.conf <<'EOF'
+[Daemon]
+Theme=tactos
+ShowDelay=0
+DeviceTimeout=8
+EOF
+mkdir -p /etc/systemd/system/plymouth-start.service.d
+cat > /etc/systemd/system/plymouth-start.service.d/override.conf <<'EOF'
+[Service]
+# не отдавать экран тексту ни при каких обстоятельствах, пока идёт загрузка
+Environment=PLYMOUTH_SHOW_SPLASH=1
+EOF
+
 if command -v plymouth-set-default-theme >/dev/null; then
   plymouth-set-default-theme -R tactos >/dev/null 2>&1 || \
     plymouth-set-default-theme tactos >/dev/null 2>&1 || true

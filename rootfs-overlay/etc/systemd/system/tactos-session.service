@@ -1,0 +1,24 @@
+[Unit]
+Description=TactOS graphical session on tty1 (login screen + desktop)
+# Порядок важен: сервер оболочки (tactos.service) должен уже слушать 8765,
+# иначе экрану входа нечем проверять пароль.
+After=tactos.service actdbus.service
+Wants=tactos.service
+Conflicts=getty@tty1.service
+
+[Service]
+# Держим tty1 за собой: getty не должен рисовать поверх сеанса.
+Type=idle
+ExecStart=/usr/local/bin/tactos-launch
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+# Сеанс завершился (выход) — запускаем заново: должен вернуться экран входа,
+# а не голая консоль без подсказки, что делать.
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -4,6 +4,13 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 if [ -n "$DISPLAY" ] || [ "$(tty)" != "/dev/tty1" ]; then
     exit 0
 fi
+# Заставка Plymouth держит экран до конца загрузки. Перед стартом X её надо
+# явно погасить, иначе X рисует в невидимый слой, а человек видит логотип,
+# поверх которого ничего не появляется.
+if command -v plymouth >/dev/null; then
+    plymouth quit >/dev/null 2>&1 || true
+fi
+
 # Bring X up; if it fails there is no desktop to fall back to, so say why on the
 # console instead of returning to a bare prompt.
 if ! startx /usr/local/bin/tactos-session -- :0 vt1 -keeptty -nolisten tcp; then
