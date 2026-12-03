@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""TactOS system service.
+"""Flow system service.
 
 Serves the built-in shell UI and provides a small JSON API for the
 touch interface. Runs as root on 127.0.0.1:8765 and is reachable only
@@ -441,7 +441,7 @@ def wine_launch(path):
 # ---------------------------------------------------------------- updates
 
 # GitHub releases feed — the same repo the ISO is built from.
-GH_REPO = os.environ.get("TACTOS_GH_REPO", "DeRoMi1903/TactOS")
+GH_REPO = os.environ.get("TACTOS_GH_REPO", "DeRoMi1903/Flow")
 GH_API = "https://api.github.com/repos/%s" % GH_REPO
 VERSION_FILE = "/etc/tactos-version"
 SHELL_DIR = "/opt/tactos"
@@ -467,7 +467,7 @@ def _running_version():
 
 def _gh_get(url, timeout=25):
     req = urllib.request.Request(url, headers={
-        "User-Agent": "TactOS-updater/1.0",
+        "User-Agent": "Flow-updater/1.0",
         "Accept": "application/vnd.github+json",
     })
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -553,7 +553,7 @@ def system_stats():
     """Живые показатели машины для виджета «Монитор».
 
     Всё читается из /proc и /sys — без psutil, без внешних пакетов:
-    на минимальном образе TactOS их может не быть.
+    на минимальном образе Flow их может не быть.
     """
     out = {"ok": True}
 
@@ -662,7 +662,7 @@ def get_weather():
             "apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m"
             "&daily=weather_code,temperature_2m_max,temperature_2m_min"
             "&timezone=Europe/Moscow&forecast_days=4",
-            headers={"User-Agent": "TactOS/1.0"})
+            headers={"User-Agent": "Flow/1.0"})
         with urllib.request.urlopen(req, timeout=8) as r:
             data = json.loads(r.read().decode())
         out = {"ok": True, "data": data, "city": "Москва"}
@@ -755,7 +755,7 @@ def create_account(name, password=""):
         # Никакого предварительного groupadd: useradd сам заводит одноимённую
         # группу. Если создать её заранее, useradd падает с «group exists» —
         # проверено на живом прогоне, именно так экран входа ломался.
-        p = subprocess.run(["useradd", "-m", "-s", "/bin/bash", "-c", "TactOS user",
+        p = subprocess.run(["useradd", "-m", "-s", "/bin/bash", "-c", "Flow user",
                             name], capture_output=True, text=True, timeout=30)
         if p.returncode != 0:
             return False, (p.stderr or "useradd завершился с ошибкой").strip()
@@ -804,7 +804,7 @@ def create_account(name, password=""):
 
 
 def _grant_installer_sudo(name):
-    """Разрешить этой учётке ровно одну команду — установщик TactOS.
+    """Разрешить этой учётке ровно одну команду — установщик Flow.
 
     Шаблон лежит в /usr/share/tactos/sudoers-install.tmpl. Если его нет
     (старый образ), правило создаётся здесь же: без него установщик не
@@ -818,7 +818,7 @@ def _grant_installer_sudo(name):
             body = f.read().replace("@USER@", name)
     except OSError:
         body = (
-            "# TactOS installer permission for %s\n" % name
+            "# Flow installer permission for %s\n" % name
             + "%s ALL=(root) NOPASSWD: /usr/local/bin/tactos-install\n" % name
             + "%s ALL=(root) NOPASSWD: /usr/bin/python3 /usr/local/bin/tactos-install *\n" % name
             + "Defaults!/usr/local/bin/tactos-install !requiretty\n"
@@ -939,7 +939,7 @@ def _download(url, dest, log, progress=None):
     `progress(pct)` is called with 0..100 so the upgrader screen can draw a
     real progress bar instead of a spinner that lies.
     """
-    req = urllib.request.Request(url, headers={"User-Agent": "TactOS-updater/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Flow-updater/1.0"})
     with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done = 0
@@ -1004,7 +1004,7 @@ def apply_shell_update(asset, log, stage=None):
         shutil.copytree(web_src, target)
         # В маркер пишем версию релиза, а не имя архива: именно с ней потом
         # сравнивается новая версия. Раньше здесь оказывалось
-        # «TactOS-shell.zip», и обновления «висели» навсегда.
+        # «Flow-shell.zip», и обновления «висели» навсегда.
         new_version = (asset.get("version") or "").strip()
         if not new_version:
             try:
@@ -1030,7 +1030,7 @@ def update_worker():
 
     Two independent channels:
       1) Debian packages via apt (security fixes)
-      2) TactOS shell from GitHub releases
+      2) Flow shell from GitHub releases
     """
     global _last_update_run
     log_lines = []
@@ -1110,7 +1110,7 @@ def update_worker():
 # ---------------------------------------------------------------- http
 
 class Api(BaseHTTPRequestHandler):
-    server_version = "TactOS/" + VERSION
+    server_version = "Flow/" + VERSION
 
     def log_message(self, *args):  # silence
         pass
