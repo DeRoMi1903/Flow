@@ -285,7 +285,10 @@ EOF
 cat > /etc/systemd/system/tactos.service <<'EOF'
 [Unit]
 Description=TactOS system service (touch UI backend)
-After=network.target actdbus.service
+# Без After=network.target: сервер слушает 127.0.0.1 и в сети не нуждается.
+# С этой строкой на машине без сетевого адаптера запуск ждал сетевой
+# таймаут, и загрузка выглядела зависшей на «инициализации устройств».
+After=local-fs.target
 Wants=actdbus.service
 [Service]
 Type=simple
@@ -381,12 +384,32 @@ fi
 for d in /run/live/rootfs/home/* ; do :; done 2>/dev/null || true
 
 systemctl enable NetworkManager >/dev/null 2>&1 || true
+# Ждать сеть на загрузке не нужно: без адаптера systemd-networkd-wait-online
+# и NetworkManager-wait-online держат загрузку до таймаута. Система должна
+# дойти до экрана входа и без единого сетевого интерфейса.
+systemctl disable systemd-networkd-wait-online.service >/dev/null 2>&1 || true
+systemctl mask systemd-networkd-wait-online.service >/dev/null 2>&1 || true
+systemctl mask NetworkManager-wait-online.service >/dev/null 2>&1 || true
 systemctl enable bluetooth   >/dev/null 2>&1 || true
 systemctl enable cups        >/dev/null 2>&1 || true
 systemctl enable tactos.service >/dev/null 2>&1 || true
 systemctl enable actdbus.service >/dev/null 2>&1 || true
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 systemctl enable tactos-session.service >/dev/null 2>&1 || true
+# Сторож: если экран входа не появится за 90 секунд, он скажет об этом
+# на экране, а не оставит неподвижную заставку.
+systemctl enable tactos-watchdog.service >/dev/null 2>&1 || true
+
+# Plymouth тянется почти каждым юнитом графической загрузки. Если он есть,
+# но не работает (нет KMS, занят консольный вывод), его юниты должны просто
+# завершиться, а не подвешивать очередь. Явно разрешаем им падать.
+mkdir -p /etc/systemd/system/plymouth-quit-wait.service.d
+cat > /etc/systemd/system/plymouth-quit-wait.service.d/soft.conf <<'EOF'
+[Service]
+# ждать не дольше 5 секунд — заставка не повод стоять загрузке
+TimeoutStartSec=5
+SuccessExitStatus=TIMEOUT
+EOF
 systemctl enable ssh.service >/dev/null 2>&1 || true
 ssh-keygen -A >/dev/null 2>&1 || true
 systemctl mask lightdm gdm3 sddm display-manager 2>/dev/null >/dev/null || true
@@ -412,8 +435,40 @@ EOF
 mkdir -p /etc/systemd/system/plymouth-start.service.d
 cat > /etc/systemd/system/plymouth-start.service.d/override.conf <<'EOF'
 [Service]
-# не отдавать экран тексту ни при каких обстоятельствах, пока идёт загрузка
+# не отдавать экран тексту, пока идёт загрузка
 Environment=PLYMOUTH_SHOW_SPLASH=1
+EOF
+
+# Plymouth — украшение, а не необходимость. Если он не может показать
+# заставку (нет KMS-драйвера в VMware, занят /dev/console, serial-консоль),
+# systemd раньше ждал его в plymouth-quit-wait.service до бесконечности,
+# и загрузка вставала насмерть на полпути.
+#
+# Между тем это не ошибка: система прекрасно доходит до рабочего стола и без
+# заставки. Поэтому ограничиваем ожидание пятью секундами и разрешаем
+# юнитам считаться успешными, если Plymouth решил не запускаться.
+mkdir -p /etc/systemd/system/plymouth-quit-wait.service.d
+cat > /etc/systemd/system/plymouth-quit-wait.service.d/override.conf <<'EOF'
+[Service]
+TimeoutStartSec=5
+EOF
+mkdir -p /etc/systemd/system/plymouth-quit.service.d
+cat > /etc/systemd/system/plymouth-quit.service.d/override.conf <<'EOF'
+[Service]
+TimeoutStartSec=5
+EOF
+mkdir -p /etc/systemd/system/plymouth-start.service.d
+cat > /etc/systemd/system/plymouth-start.service.d/timeout.conf <<'EOF'
+[Service]
+TimeoutStartSec=10
+EOF
+
+# Если Plymouth убит или не стартовал — не считать это сбоем загрузки.
+mkdir -p /etc/systemd/system/plymouth-start.service.d
+cat > /etc/systemd/system/plymouth-start.service.d/ignore.conf <<'EOF'
+[Unit]
+# Отсутствие заставки не должно валить загрузку: важнее дойти до экрана входа.
+StartLimitBurst=0
 EOF
 
 if command -v plymouth-set-default-theme >/dev/null; then

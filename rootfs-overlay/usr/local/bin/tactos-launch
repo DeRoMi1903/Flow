@@ -1,15 +1,50 @@
 #!/bin/bash
 # TactOS — launch the graphical touch session on VT1
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-if [ -n "$DISPLAY" ] || [ "$(tty)" != "/dev/tty1" ]; then
+
+# Этот скрипт вызывается двумя способами, и проверка ниже должна обслуживать
+# оба:
+#   1) из tactos-session.service — тогда stdin/stdout направлены на /dev/tty1,
+#      но сам процесс ещё НЕ является сессией этой tty: `tty` может ответить
+#      "not a tty" и скрипт молча выходил. Именно так сборка build-20
+#      доходила до multi-user и останавливалась на голом экране;
+#   2) из интерактивной консоли tty1 (аварийный путь) — здесь важно не
+#      запускаться второй раз поверх уже работающего X.
+#
+# Поэтому смотрим не на `tty`, а на $DISPLAY и на реальную принадлежность
+# stdin/stdout к tty1.
+if [ -n "$DISPLAY" ]; then
     exit 0
 fi
+case "$(readlink -f /proc/self/fd/0 2>/dev/null)" in
+    /dev/tty1) : ;;
+    *)
+        # Не терминал tty1 — если это интерактивный запуск не с tty1, тихо уходим.
+        if [ -t 0 ] || [ -t 1 ]; then
+            exit 0
+        fi
+        ;;
+esac
 # Заставка Plymouth держит экран до конца загрузки. Перед стартом X её надо
 # явно погасить, иначе X рисует в невидимый слой, а человек видит логотип,
 # поверх которого ничего не появляется.
 if command -v plymouth >/dev/null; then
-    plymouth quit >/dev/null 2>&1 || true
+    # В фоне и с ограничением по времени: если демон Plymouth занят или
+    # подвис, ожидание его ответа не должно задерживать появление экрана входа.
+    ( timeout 3 plymouth quit >/dev/null 2>&1 || true ) &
 fi
+
+# Оболочке нужен сервер на 8765: без него экран входа не проверит пароль,
+# а рабочий стол останется пустым. Сервер стартует параллельно (сеть больше
+# не является его зависимостью), поэтому ждём его здесь, но не дольше 20 с:
+# если он так и не поднялся — показываем X всё равно, чтобы человек видел
+# экран входа и сообщение об ошибке, а не чёрный экран.
+for _ in $(seq 1 40); do
+    if curl -fsS --max-time 1 http://127.0.0.1:8765/api/status >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.5
+done
 
 # Bring X up; if it fails there is no desktop to fall back to, so say why on the
 # console instead of returning to a bare prompt.

@@ -1,0 +1,15 @@
+[Unit]
+Description=TactOS boot watchdog (turns a silent hang into a readable message)
+# Запускается сразу после базовой загрузки и ни от чего в сети не зависит.
+After=multi-user.target
+# Не мешает ничему: если всё поднялось — молча выходит.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tactos-watchdog
+# Через минуту после старта система либо работает, либо уже сказала, что нет.
+TimeoutStartSec=180
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

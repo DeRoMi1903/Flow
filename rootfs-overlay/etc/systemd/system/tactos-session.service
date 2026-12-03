@@ -1,13 +1,23 @@
 [Unit]
 Description=TactOS graphical session on tty1 (login screen + desktop)
-# Порядок важен: сервер оболочки (tactos.service) должен уже слушать 8765,
-# иначе экрану входа нечем проверять пароль.
-After=tactos.service actdbus.service
-Wants=tactos.service
+
+# Зависимости сознательно минимальны.
+#
+# Первая версия этого юнита тянулась за tactos.service, а тот объявлен
+# After=network.target. На машине без сети (а VMware-гость без адаптера —
+# обычное дело) запуск ждал сетевой таймаут, и Plymouth всё это время
+# показывал «инициализацию устройств». Экран входа не появлялся, загрузка
+# выглядела зависшей. Сеансу сеть не нужна: вход проверяется локально,
+# а оболочка поднимается на 127.0.0.1.
+#
+# actdbus.service нужен, но не критичен: если его нет, сеанс всё равно
+# должен подняться (Wants, а не Requires).
+Wants=actdbus.service
+After=actdbus.service
+
 Conflicts=getty@tty1.service
 
 [Service]
-# Держим tty1 за собой: getty не должен рисовать поверх сеанса.
 Type=idle
 ExecStart=/usr/local/bin/tactos-launch
 StandardInput=tty
@@ -15,8 +25,6 @@ StandardOutput=tty
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
-# Сеанс завершился (выход) — запускаем заново: должен вернуться экран входа,
-# а не голая консоль без подсказки, что делать.
 Restart=always
 RestartSec=2
 
