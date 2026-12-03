@@ -350,8 +350,6 @@ if command -v plymouth-set-default-theme >/dev/null; then
       src="/usr/share/plymouth/themes/tactos/$f"
       [ -f "$src" ] && cp -f "$src" "/usr/share/fonts/plymouth/$f"
     done
-    cp -f /usr/share/plymouth/themes/tactos/OpenSans-Regular.ttf \
-          /usr/share/fonts/Plymouth.ttf 2>/dev/null || true
     if [ -d /etc/fonts ]; then
       mkdir -p /etc/fonts/conf.d
       # 10-… — алиасы (Sans/monospace -> Open Sans),
