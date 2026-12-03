@@ -291,8 +291,7 @@ $('#save').addEventListener('click', async () => {
   try{
     const r = await fetch('/api/upload', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ name: 'shot-' + Date.now() + '.png', data,
-                             dir: '/home/touch/Pictures' })
+      body: JSON.stringify({ name: 'shot-' + Date.now() + '.png', data })
     });
     const j = await r.json();
     showToast(j.ok ? 'Сохранено' : 'Не удалось', j.path || j.error || '');

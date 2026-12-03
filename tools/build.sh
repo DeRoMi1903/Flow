@@ -144,11 +144,13 @@ if [ -e "$CHROOT$GEN" ]; then
     mv "$CHROOT$GEN" "$CHROOT$GEN.disabled"
     echo "  автовход: генератор live-config отключён"
 fi
-# имя пользователя по умолчанию — тоже touch, на случай если что-то осталось
+# Пользователя по умолчанию у live-config быть не должно: автовхода нет,
+# а имя учётной записи выбирает человек на экране входа. Если бы здесь
+# осталось значение по умолчанию «user», live-config снова попытался бы
+# войти под несуществующей учёткой — ровно та ошибка, от которой уходим.
 mkdir -p "$CHROOT/etc/live/config.conf.d"
 cat > "$CHROOT/etc/live/config.conf.d/tactos.conf" <<'LIVECONF'
-# TactOS: автовход делает tactos-autologin (см. getty@tty1), а не live-config.
-LIVE_USERNAME="touch"
+# TactOS: автовход не используется, имя пользователя задаётся при входе.
 LIVE_HOSTNAME="tactos"
 LIVECONF
 

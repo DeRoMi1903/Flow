@@ -7,7 +7,7 @@ Shows the built-in TactOS shell fullscreen and provides:
   * a file-picker endpoint (/pick) powered by kdialog,
   * automatic Wine prefix bootstrap on first boot.
 
-Runs as the desktop user ('touch') inside the X session on :0.
+Runs as the desktop user (whoever logged in) inside the X session on :0.
 """
 import json
 import os
@@ -26,7 +26,9 @@ os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 
 BACKEND = "http://127.0.0.1:8765"
 PORT = 8766
-HOME = os.path.expanduser("~") or "/home/touch"
+# Дом берётся из окружения сеанса: имя учётки выбирается при входе,
+# поэтому пути «по умолчанию» здесь были бы неправдой.
+HOME = os.path.expanduser("~") or "/tmp"
 RECV_DIR = os.path.join(HOME, "Downloads")
 WINEPREFIX = os.path.join(HOME, ".wine")
 
@@ -296,8 +298,19 @@ class Handler(BaseHTTPRequestHandler):
             res = save_multipart_stream(self.rfile, length,
                                         self.headers.get("Content-Type", ""))
             data = json.dumps(res, ensure_ascii=False).encode()
-            subprocess.run(["chown", "-R", "touch:touch", RECV_DIR], timeout=30) \
-                if os.geteuid() == 0 else None
+            # Владелец принятых файлов — тот, кто сейчас в сеансе, иначе
+            # файлы достанутся root и оболочка не сможет их открыть.
+            if os.geteuid() == 0:
+                who = os.environ.get("TACTOS_USER") or ""
+                if not who:
+                    try:
+                        with open("/run/tactos/session-user") as _f:
+                            who = _f.read().strip()
+                    except OSError:
+                        who = ""
+                if who:
+                    subprocess.run(["chown", "-R", "%s:%s" % (who, who), RECV_DIR],
+                                   timeout=30)
             self._serve_bytes(data)
             return
         body = self.rfile.read(length) if length else b""

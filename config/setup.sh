@@ -192,16 +192,16 @@ exec /usr/local/bin/tactos-session
 EOF
 chmod 755 /etc/X11/xinit/xinitrc
 
-cat > /home/touch/.xinitrc <<'EOF'
+# Личные ~/.xinitrc и ~/.xsession не нужны и раньше пачкали образ привязкой
+# к имени: startx получает сеанс явным аргументом (см. tactos-launch).
+# Шаблон кладём в /etc/skel — он достанется любой учётке, созданной позже.
+mkdir -p /etc/skel
+cat > /etc/skel/.xinitrc <<'EOF'
 #!/bin/sh
 exec /usr/local/bin/tactos-session
 EOF
-cat > /home/touch/.xsession <<'EOF'
-#!/bin/sh
-exec /usr/local/bin/tactos-session
-EOF
-chmod 755 /home/touch/.xinitrc /home/touch/.xsession
-chown touch:touch /home/touch/.xinitrc /home/touch/.xsession
+cp /etc/skel/.xinitrc /etc/skel/.xsession
+chmod 755 /etc/skel/.xinitrc /etc/skel/.xsession
 
 # Allow the unprivileged console user to start X. Without this Xorg refuses:
 # "Only console users are allowed to run the X server".
@@ -426,47 +426,50 @@ fi
 
 chmod 644 /opt/tactos/tools/*.py 2>/dev/null || true
 chmod 755 /opt/tactos/tools/*.py
-chown -R touch:touch /home/touch
 chown root:root /opt/tactos -R
 
-# The wizard runs as 'touch' but must partition disks. Grant exactly the
-# installer, nothing else.
-cat > /etc/sudoers.d/tactos-install <<'EOF'
+# The wizard must be able to partition disks. The account does not exist yet
+# (its name is chosen at login), so the rule is written as a template and
+# filled in by create_account() when the account appears. A sudoers file with
+# an unknown user would be rejected by visudo and break sudo for everyone.
+cat > /usr/share/tactos/sudoers-install.tmpl <<'EOF'
 # The wizard asks the backend to run the installer, and the backend calls
 # `sudo -n python3 /usr/local/bin/tactos-install ...`. sudo matches the *command*
 # (python3), not the script in its arguments, so that form has to be allowed too.
-touch ALL=(root) NOPASSWD: /usr/local/bin/tactos-install
-touch ALL=(root) NOPASSWD: /usr/bin/python3 /usr/local/bin/tactos-install *
+@USER@ ALL=(root) NOPASSWD: /usr/local/bin/tactos-install
+@USER@ ALL=(root) NOPASSWD: /usr/bin/python3 /usr/local/bin/tactos-install *
 Defaults!/usr/local/bin/tactos-install !requiretty
 Defaults!/usr/bin/python3 !requiretty
 EOF
-chmod 440 /etc/sudoers.d/tactos-install
-chown root:root /etc/sudoers.d/tactos-install
+mkdir -p /usr/share/tactos
+chmod 644 /usr/share/tactos/sudoers-install.tmpl
 # version marker read by the update centre
 echo "1.0.0" > /etc/tactos-version
 chmod 644 /etc/tactos-version
 
-mkdir -p /home/touch/Desktop /home/touch/Documents /home/touch/Downloads /home/touch/Pictures /home/touch/.tactos
-cat > /home/touch/Desktop/README.txt <<'EOF'
+# Стартовый набор домашнего каталога — в /etc/skel: useradd -m скопирует его
+# в дом любой учётки, когда человек создаст её на экране входа.
+mkdir -p /etc/skel/Desktop /etc/skel/Documents /etc/skel/Downloads /etc/skel/Pictures
+rm -rf /etc/skel/.tactos
+cat > /etc/skel/Desktop/README.txt <<'EOF'
 TactOS — быстрый старт
 ======================
 
 1. Файлы:    встроенное приложение «Файлы» (домашняя папка, USB, C: после Wine)
 2. .exe:     приложение «Установка программ» или двойной клик по .exe в «Файлах»
 3. Wi-Fi:    «Настройки» → Wi-Fi
-4. Терминал: консоль Debian (sudo пароль: touch — смените в Настройках!)
+4. Терминал: консоль Debian (Ctrl+Alt+F2; пароль — тот, что вы задали при входе)
 5. Кнопка питания на нижней панели: выключить / перезагрузить / выйти в консоль
 
-Сменить пароли: Настройки → Администратор.
+Сменить пароль: Настройки → Администратор.
 ISO-сборку и прошивку см. README проекта.
 EOF
-chown -R touch:touch /home/touch
+chmod 644 /etc/skel/Desktop/README.txt
 
 cat > /etc/issue <<'EOF'
 
   TactOS 2.0 «Такт» (beta) — touch-first Linux
-  Логин: touch   Пароль: touch
-  (после входа в консоль автоматически запустится графический интерфейс)
+  Учётная запись — та, которую вы создали при первом входе.
 
 EOF
 cat > /etc/motd <<'EOF'

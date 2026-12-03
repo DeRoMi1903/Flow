@@ -182,7 +182,7 @@ function select(u){
   CURRENT = u;
   $('#avatar').textContent = (u.fullname || u.user).charAt(0).toUpperCase();
   $('#name').textContent = u.fullname || u.user;
-  $('#full').textContent = u.user === 'touch' ? 'TactOS · администратор' : 'учётная запись ' + u.user;
+  $('#full').textContent = 'учётная запись ' + u.user;
   $('#pw').value = '';
   $('#msg').textContent = '';
   paintUsers();
@@ -241,7 +241,7 @@ $('#power').onclick = async () => {
 /* ---------- старт ---------- */
 (async function boot(){
   const r = await api('/api/users');
-  USERS = (r && r.users) || [{user:'touch', fullname:'touch', has_password:true}];
+  USERS = (r && r.users) || [];
   select(USERS[0]);
   $('#pw').focus();
 })();

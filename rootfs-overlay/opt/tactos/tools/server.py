@@ -786,6 +786,11 @@ def create_account(name, password=""):
         subprocess.run(["passwd", "-d", name], timeout=20,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    # Установщику нужен sudo на один скрипт. Правило пишется здесь, а не в
+    # образе: имя учётки заранее неизвестно, а sudoers с несуществующим
+    # пользователем ломает sudo целиком.
+    _grant_installer_sudo(name)
+
     # стартовые каталоги, чтобы Проводник не открывался в пустоту
     for sub in ("Desktop", "Documents", "Downloads", "Pictures", ".tactos"):
         d = os.path.join(home, sub)
@@ -796,6 +801,44 @@ def create_account(name, password=""):
             pass
     _chown_tree(home, name)
     return True, ""
+
+
+def _grant_installer_sudo(name):
+    """Разрешить этой учётке ровно одну команду — установщик TactOS.
+
+    Шаблон лежит в /usr/share/tactos/sudoers-install.tmpl. Если его нет
+    (старый образ), правило создаётся здесь же: без него установщик не
+    сможет размечать диск, но сама система работает.
+    """
+    tpl = "/usr/share/tactos/sudoers-install.tmpl"
+    dst = "/etc/sudoers.d/tactos-install-" + name
+    body = None
+    try:
+        with open(tpl) as f:
+            body = f.read().replace("@USER@", name)
+    except OSError:
+        body = (
+            "# TactOS installer permission for %s\n" % name
+            + "%s ALL=(root) NOPASSWD: /usr/local/bin/tactos-install\n" % name
+            + "%s ALL=(root) NOPASSWD: /usr/bin/python3 /usr/local/bin/tactos-install *\n" % name
+            + "Defaults!/usr/local/bin/tactos-install !requiretty\n"
+            + "Defaults!/usr/bin/python3 !requiretty\n"
+        )
+    try:
+        with open(dst, "w") as f:
+            f.write(body)
+        os.chmod(dst, 0o440)
+        try:
+            os.chown(dst, 0, 0)
+        except OSError:
+            pass
+        # Некорректный файл в sudoers.d ломает sudo для всех — проверяем.
+        if subprocess.run(["visudo", "-c"], capture_output=True).returncode != 0:
+            os.remove(dst)
+            return False
+        return True
+    except OSError:
+        return False
 
 
 def _chown_tree(path, name):
@@ -1302,7 +1345,7 @@ class Api(BaseHTTPRequestHandler):
         if p == "/api/screenshot":
             import glob
             import time as _t
-            shot = os.path.join(os.path.expanduser("~touch"), "Pictures",
+            shot = os.path.join(user_home(), "Pictures",
                                 "shot-%s.png" % _t.strftime("%Y%m%d-%H%M%S"))
             try:
                 d = os.path.dirname(shot)
@@ -1319,7 +1362,9 @@ class Api(BaseHTTPRequestHandler):
                 subprocess.run(["import", "-window", "root", shot], timeout=12,
                                env={**os.environ, "DISPLAY": disp})
                 if os.path.exists(shot):
-                    try: subprocess.run(["chown", "touch:touch", shot], timeout=5)
+                    try:
+                        who = current_user()
+                        subprocess.run(["chown", "%s:%s" % (who, who), shot], timeout=5)
                     except Exception: pass
             except Exception as e:  # noqa: BLE001
                 return self._json({"ok": False, "error": str(e), "path": shot})
@@ -1527,7 +1572,7 @@ class Api(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "error": "bad base64"})
             if len(raw) > 40 * 1024 * 1024:
                 return self._json({"ok": False, "error": "too large"})
-            home = os.path.expanduser("~touch")
+            home = user_home()
             sub = str(body.get("dir") or "Pictures")
             dest_dir = os.path.realpath(os.path.join(home, sub))
             if not dest_dir.startswith(os.path.realpath(home)):
@@ -1537,7 +1582,9 @@ class Api(BaseHTTPRequestHandler):
             try:
                 with open(dest, "wb") as f:
                     f.write(raw)
-                try: subprocess.run(["chown", "touch:touch", dest], timeout=5)
+                try:
+                    who = current_user()
+                    subprocess.run(["chown", "%s:%s" % (who, who), dest], timeout=5)
                 except Exception: pass
             except Exception as e:  # noqa: BLE001
                 return self._json({"ok": False, "error": str(e)})
