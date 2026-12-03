@@ -11,6 +11,8 @@ echo "── сеанс $(date '+%Y-%m-%d %H:%M:%S') ──"
 
 export DISPLAY=:0
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Keep a trace of the session: when the shell fails to appear this file says why.
+exec > >(tee -a /tmp/tactos-session.log) 2>&1
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 [ -d "$XDG_RUNTIME_DIR" ] || { mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"; }
 

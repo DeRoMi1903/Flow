@@ -1,76 +1,50 @@
 #!/bin/bash
-# TactOS — автовход на tty1 без login(1) и без PAM.
+# TactOS — braindead-safe auto-login.
 #
-# Зачем не agetty --autologin: agetty всё равно вызывает login -f, а тот идёт
-# в PAM, и на этой сборке вход упирался в «Authentication failure» даже при
-# верном пароле. Здесь мы не проходим через PAM вообще: забираем tty, ставим
-# нормальное окружение и сбрасываем привилегии до целевого пользователя.
+# The stock chain (agetty --autologin -> login -f -> PAM) proved unreliable on
+# the live image: the console printed "Authentication failure" and never let the
+# user in. This wrapper does the job of login without touching PAM at all:
+#   * switch to the target tty, set ownership and permissions like login does
+#   * drop privileges to the target account
+#   * exec the shell with a clean environment and the right cwd
 #
-# Вызывается из юнита getty@tty1 (см. setup.sh):
-#   ExecStart=-/usr/local/bin/tactos-autologin touch tty1
+# Run as root from getty@tty1 (override below) or manually.
 set -u
 
 USER_NAME="${1:-touch}"
-TTY_NAME="${2:-tty1}"
+TTY="${2:-tty1}"
+SHELL_BIN="$(getent passwd "$USER_NAME" | cut -d: -f7)"
+[ -n "$SHELL_BIN" ] || SHELL_BIN=/bin/bash
+HOME_DIR="$(getent passwd "$USER_NAME" | cut -d: -f6)"
+[ -n "$HOME_DIR" ] || HOME_DIR="/home/$USER_NAME"
 
-log() { echo "tactos-autologin: $*" >&2; }
+exec </dev/$TTY >/dev/$TTY 2>&1 || exit 1
 
-# --- пользователь должен существовать -------------------------------------
-if ! id "$USER_NAME" >/dev/null 2>&1; then
-    log "пользователь $USER_NAME не найден — оставляю обычный getty"
-    exec /sbin/agetty --noclear "$TTY_NAME" linux
+# Same housekeeping login performs: the tty belongs to the user who logs in.
+chown "$USER_NAME" /dev/$TTY 2>/dev/null
+chmod 0600 /dev/$TTY 2>/dev/null
+
+if [ ! -d "$HOME_DIR" ]; then
+    mkdir -p "$HOME_DIR"
+    chown "$USER_NAME":"$USER_NAME" "$HOME_DIR" 2>/dev/null
 fi
 
-USER_UID=$(id -u "$USER_NAME")
-USER_GID=$(id -g "$USER_NAME")
-USER_HOME=$(getent passwd "$USER_NAME" | cut -d: -f6)
-USER_SHELL=$(getent passwd "$USER_NAME" | cut -d: -f7)
-[ -n "$USER_SHELL" ] || USER_SHELL=/bin/bash
-[ -n "$USER_HOME" ] || USER_HOME=/
+# runtime dir for X / dbus / pipewire
+XDG=/run/user/$(id -u "$USER_NAME")
+mkdir -p "$XDG" 2>/dev/null
+chown "$USER_NAME" "$XDG" 2>/dev/null
+chmod 700 "$XDG" 2>/dev/null
 
-# --- забираем терминал себе ------------------------------------------------
-# getty запускает нас как сеансового лидера на этом tty, но права на устройство
-# стоит выставить явно: иначе X не сможет его открыть для -keeptty.
-TTY_DEV="/dev/$TTY_NAME"
-if [ -e "$TTY_DEV" ]; then
-    chown "$USER_NAME:$USER_GID" "$TTY_DEV" 2>/dev/null || true
-    chmod 620 "$TTY_DEV" 2>/dev/null || true
-fi
-if [ -t 0 ]; then
-    # отвязываем управляющий терминал от getty, чтобы X получил его чисто
-    : 2>/dev/null
-fi
-
-# --- окружение -------------------------------------------------------------
-cd "$USER_HOME" 2>/dev/null || cd /
-export HOME="$USER_HOME"
+export HOME="$HOME_DIR"
 export USER="$USER_NAME"
 export LOGNAME="$USER_NAME"
-export SHELL="$USER_SHELL"
-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export XDG_RUNTIME_DIR="/run/user/$USER_UID"
-export XDG_SESSION_TYPE=tty
-export XDG_SESSION_CLASS=user
+export SHELL="$SHELL_BIN"
 export TERM=linux
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export XDG_RUNTIME_DIR="$XDG"
 
-mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
-chown "$USER_UID:$USER_GID" "$XDG_RUNTIME_DIR" 2>/dev/null || true
-chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+cd "$HOME_DIR" || cd /
 
-# --- сбрасываем привилегии и запускаем сеанс -------------------------------
-# setpriv делает то же, что делает login(1) после успешной аутентификации:
-# реальный и эффективный uid/gid, дополнительные группы, чистые переменные.
-if command -v setpriv >/dev/null 2>&1; then
-    exec setpriv \
-        --reuid="$USER_UID" --regid="$USER_GID" --init-groups \
-        --reset-env \
-        env HOME="$USER_HOME" USER="$USER_NAME" LOGNAME="$USER_NAME" \
-            SHELL="$USER_SHELL" \
-            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
-            XDG_SESSION_TYPE=tty TERM=linux \
-        "$USER_SHELL" -l
-else
-    # запасной путь, если setpriv почему-то нет
-    exec su -l "$USER_NAME"
-fi
+# become the user and hand over the console
+exec setpriv --reuid="$USER_NAME" --regid="$(getent passwd "$USER_NAME" | cut -d: -f4)" \
+     --init-groups "$SHELL_BIN" -l
