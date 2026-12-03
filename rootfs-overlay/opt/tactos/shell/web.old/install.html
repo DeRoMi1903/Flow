@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Установка TactOS</title>
+<style>
+@font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
+@font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-Bold.ttf") format("truetype");font-weight:700;font-display:swap}
+
+/* The installer is its own world: black background, no desktop, no taskbar. */
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent;
+  -webkit-user-select:none; user-select:none}
+html,body{height:100%; margin:0; overflow:hidden}
+body{
+  font-family:"Open Sans Tact","Segoe UI","Noto Sans",sans-serif;
+  background:#0a0a0c; color:#e8e8ea;
+  display:flex; flex-direction:column;
+}
+input{-webkit-user-select:text; user-select:text}
+
+/* ---------- header ---------- */
+.bar{
+  height:64px; flex:0 0 64px; display:flex; align-items:center;
+  gap:14px; padding:0 28px; border-bottom:1px solid #1e1e22;
+  background:#0d0d10;
+}
+.logo{width:30px; height:30px; border-radius:8px;
+  background:linear-gradient(135deg,#4cc2ff,#0078d4); flex:0 0 auto}
+.bar h1{font-size:15px; font-weight:600; margin:0; letter-spacing:.2px}
+.bar .sub{font-size:12px; color:#8a8a92; margin-left:auto}
+
+/* ---------- steps rail ---------- */
+.rail{
+  flex:0 0 auto; display:flex; gap:2px; padding:14px 28px 0;
+  font-size:12px; color:#6f6f78; overflow:hidden;
+}
+.rail .st{display:flex; align-items:center; gap:8px; padding:8px 14px;
+  border-radius:8px; white-space:nowrap}
+.rail .st .n{width:20px; height:20px; border-radius:50%; display:grid;
+  place-items:center; font-size:11px; border:1px solid #34343a; background:#15151a}
+.rail .st.done{color:#8fbf8f}
+.rail .st.done .n{background:#1b3a1b; border-color:#2f5b2f; color:#8fe08f}
+.rail .st.active{color:#fff; background:#17171d}
+.rail .st.active .n{background:#0078d4; border-color:#0078d4; color:#fff}
+
+/* ---------- content ---------- */
+main{flex:1; overflow:auto; padding:26px 28px 10px; display:flex;
+  flex-direction:column; gap:18px}
+main > .pane{display:none; animation:fade .18s ease}
+main > .pane.on{display:block}
+@keyframes fade{from{opacity:0; transform:translateY(6px)}to{opacity:1; transform:none}}
+
+h2{font-size:23px; font-weight:600; margin:0 0 6px}
+p.lead{font-size:13.5px; color:#9a9aa4; margin:0 0 20px; max-width:720px; line-height:1.55}
+
+/* language / layout grids */
+.grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px}
+.card{
+  display:flex; align-items:center; gap:12px; padding:14px 16px;
+  border-radius:10px; border:1px solid #26262c; background:#141418;
+  cursor:pointer; font-size:13.5px; text-align:left; color:#e8e8ea;
+  transition:border-color .12s ease, background .12s ease;
+}
+.card:hover{background:#191920; border-color:#3a3a44}
+.card.on{border-color:#0078d4; background:#101a24}
+.card .flag{font-size:18px; line-height:1}
+.card small{display:block; color:#8a8a92; font-size:11.5px; margin-top:2px}
+
+/* license */
+.license{
+  height:min(46vh,340px); overflow:auto; padding:18px 20px; border-radius:10px;
+  background:#101014; border:1px solid #23232a; font-size:12.5px;
+  line-height:1.65; color:#b9b9c2; white-space:pre-wrap;
+  touch-action:pan-y; -webkit-user-select:text; user-select:text;
+}
+.accept{display:flex; align-items:center; gap:10px; margin-top:14px; font-size:13.5px}
+.accept input{width:18px; height:18px; accent-color:#0078d4}
+
+/* forms */
+.fields{display:flex; flex-direction:column; gap:16px; max-width:520px}
+.field label{display:block; font-size:12.5px; color:#9a9aa4; margin-bottom:7px}
+.field input{
+  width:100%; padding:12px 14px; border-radius:8px; font-size:14px;
+  background:#15151a; border:1px solid #2c2c34; color:#fff;
+  font-family:inherit;
+}
+.field input:focus{outline:none; border-color:#0078d4; background:#141a22}
+.field .hint{font-size:11.5px; color:#7a7a84; margin-top:6px}
+.field.err input{border-color:#c42b1c}
+.field .errmsg{font-size:11.5px; color:#ff6b5e; margin-top:6px; display:none}
+.field.err .errmsg{display:block}
+
+/* disk rows */
+.disklist{display:flex; flex-direction:column; gap:10px; max-width:820px}
+.disk{
+  display:flex; justify-content:space-between; align-items:center; gap:16px;
+  padding:16px 18px; border-radius:10px; border:1px solid #26262c;
+  background:#141418; cursor:pointer; text-align:left; color:#e8e8ea;
+}
+.disk:hover{background:#191920}
+.disk.on{border-color:#0078d4; background:#101a24}
+.disk .dev{font-weight:600; font-size:14px}
+.disk .model{color:#8a8a92; font-size:12px; margin-left:10px}
+.disk .size{font-size:13px; color:#b9b9c2}
+.disk .tag{font-size:10.5px; padding:3px 8px; border-radius:20px;
+  background:#3a1a1a; color:#ff9a8f; margin-left:10px}
+
+/* confirmation summary */
+.summary{border:1px solid #26262c; border-radius:10px; overflow:hidden; max-width:820px}
+.summary .row{display:flex; justify-content:space-between; gap:16px;
+  padding:13px 18px; font-size:13px; border-bottom:1px solid #1e1e22}
+.summary .row:last-child{border-bottom:0}
+.summary .k{color:#8a8a92}
+.summary .v{color:#e8e8ea; text-align:right}
+.warn{
+  margin-top:16px; padding:14px 16px; border-radius:10px; font-size:12.5px;
+  background:rgba(196,43,28,.1); border:1px solid rgba(196,43,28,.35);
+  color:#ffb4aa; max-width:820px; line-height:1.5;
+}
+
+/* progress */
+.prog{display:none; margin-top:6px}
+.prog.on{display:block}
+.bar{height:6px; border-radius:3px; background:#1e1e24; overflow:hidden}
+.bar > div{height:100%; width:0%; background:#0078d4; transition:width .3s ease}
+.prog .pct{font-size:12px; color:#8a8a92; margin-top:8px}
+.logbox{
+  margin-top:14px; height:190px; overflow:auto; padding:12px 14px;
+  background:#0d0d10; border:1px solid #1e1e22; border-radius:8px;
+  font-family:ui-monospace,Consolas,monospace; font-size:11.5px;
+  color:#9a9aa4; white-space:pre-wrap; line-height:1.5;
+  touch-action:pan-y;
+}
+
+/* ---------- footer ---------- */
+footer{
+  flex:0 0 auto; height:74px; display:flex; align-items:center; gap:12px;
+  padding:0 28px; border-top:1px solid #1e1e22; background:#0d0d10;
+}
+footer .spacer{flex:1}
+button{
+  font-family:inherit; font-size:13.5px; padding:11px 22px; border-radius:8px;
+  border:1px solid #2c2c34; background:#1a1a20; color:#e8e8ea;
+  cursor:pointer; min-height:42px; transition:background .12s ease;
+}
+button:hover:not(:disabled){background:#22222a}
+button.primary{background:#0078d4; border-color:#0078d4; color:#fff; font-weight:600}
+button.primary:hover:not(:disabled){background:#1a86dd}
+button:disabled{opacity:.4; cursor:default}
+button.ghost{background:transparent}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <div class="logo"></div>
+  <h1>Установка TactOS 1.0</h1>
+  <span class="sub" id="ver">Debian 13 · live</span>
+</div>
+
+<div class="rail" id="rail"></div>
+
+<main>
+
+  <!-- 1. language -->
+  <section class="pane on" data-pane="lang">
+    <h2>Выберите язык</h2>
+    <p class="lead">Язык интерфейса установщика и установленной системы.</p>
+    <div class="grid" id="lang-grid"></div>
+  </section>
+
+  <!-- 2. keyboard layout -->
+  <section class="pane" data-pane="kbd">
+    <h2>Раскладка клавиатуры</h2>
+    <p class="lead">Основная раскладка. Переключение между языками — Win+Space.</p>
+    <div class="grid" id="kbd-grid"></div>
+  </section>
+
+  <!-- 3. license -->
+  <section class="pane" data-pane="license">
+    <h2>Лицензионное соглашение</h2>
+    <p class="lead">Прочитайте условия. Для продолжения примите соглашение.</p>
+    <div class="license" id="license-text"></div>
+    <label class="accept"><input type="checkbox" id="license-ok">
+      <span>Я принимаю условия лицензионного соглашения</span></label>
+  </section>
+
+  <!-- 4. user account -->
+  <section class="pane" data-pane="user">
+    <h2>Учётная запись</h2>
+    <p class="lead">Основной пользователь системы. Пароль можно не задавать —
+      тогда вход будет без пароля (удобно для сенсорных панелей).</p>
+    <div class="fields">
+      <div class="field" id="f-name">
+        <label for="user-name">Имя пользователя</label>
+        <input id="user-name" autocomplete="off" spellcheck="false" value="touch">
+        <div class="hint">Только латиница, цифры и «_», от 2 до 32 символов.</div>
+        <div class="errmsg">Недопустимое имя пользователя.</div>
+      </div>
+      <div class="field">
+        <label for="user-pass">Пароль <span style="color:#6f6f78">(необязательно)</span></label>
+        <input id="user-pass" type="password" autocomplete="new-password">
+        <div class="hint">Минимум 4 символа, если задаёте. Пустое поле — вход без пароля.</div>
+      </div>
+      <div class="field" id="f-pass2">
+        <label for="user-pass2">Повторите пароль</label>
+        <input id="user-pass2" type="password" autocomplete="new-password">
+        <div class="errmsg">Пароли не совпадают.</div>
+      </div>
+      <div class="field">
+        <label for="user-host">Имя компьютера</label>
+        <input id="user-host" autocomplete="off" spellcheck="false" value="tactos">
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. disk -->
+  <section class="pane" data-pane="disk">
+    <h2>Выберите диск</h2>
+    <p class="lead">Система будет установлена на выбранный диск целиком.
+      Все данные на нём будут уничтожены.</p>
+    <div class="disklist" id="disk-list"></div>
+  </section>
+
+  <!-- 6. confirm -->
+  <section class="pane" data-pane="confirm">
+    <h2>Всё готово к установке</h2>
+    <p class="lead">Проверьте параметры. После нажатия «Установить» изменить их будет нельзя.</p>
+    <div class="summary" id="summary"></div>
+    <div class="warn">
+      <b>Диск будет полностью очищен.</b> Разметка, файлы и загрузчик на нём
+      будут перезаписаны. Убедитесь, что выбрали правильный диск и что нужные
+      данные сохранены в другом месте.
+    </div>
+
+    <div class="prog" id="prog">
+      <div class="bar"><div id="prog-bar"></div></div>
+      <div class="pct" id="prog-pct">0%</div>
+      <div class="logbox" id="prog-log"></div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <button class="ghost" id="btn-back">Назад</button>
+  <div class="spacer"></div>
+  <button class="primary" id="btn-next">Далее</button>
+</footer>
+
+<script>
+/* ============================================================
+   TactOS installer — standalone wizard.
+   Runs inside the shell engine with a black background and no
+   desktop: the session starts the engine with INSTALLER=1 and
+   the engine loads /install instead of /.
+   ============================================================ */
+
+window.onerror = function(msg, src, line, col){
+  try{ fetch('/api/clientlog', {method:'POST',
+    body: JSON.stringify({where:'install.html', err: msg, line: line, col: col})}); }catch(e){}
+};
+
+const STEPS = [
+  {id:'lang',    label:'Язык'},
+  {id:'kbd',     label:'Раскладка'},
+  {id:'license', label:'Лицензия'},
+  {id:'user',    label:'Пользователь'},
+  {id:'disk',    label:'Диск'},
+  {id:'confirm', label:'Подтверждение'}
+];
+
+const LANGS = [
+  {id:'ru', flag:'🇷🇺', name:'Русский',                 sub:'Russia'},
+  {id:'en', flag:'🇬🇧', name:'English',                 sub:'United Kingdom'},
+  {id:'de', flag:'🇩🇪', name:'Deutsch',                 sub:'Deutschland'},
+  {id:'fr', flag:'🇫🇷', name:'Français',                sub:'France'},
+  {id:'es', flag:'🇪🇸', name:'Español',                 sub:'España'},
+  {id:'zh', flag:'🇨🇳', name:'中文',                     sub:'中国'},
+  {id:'tr', flag:'🇹🇷', name:'Türkçe',                   sub:'Türkiye'},
+  {id:'uk', flag:'🇺🇦', name:'Українська',              sub:'Україна'}
+];
+
+const KBDS = [
+  {id:'us',    name:'English (US)',      sub:'QWERTY'},
+  {id:'ru',    name:'Русская',           sub:'ЙЦУКЕН'},
+  {id:'de',    name:'German',            sub:'QWERTZ'},
+  {id:'fr',    name:'French',            sub:'AZERTY'},
+  {id:'es',    name:'Spanish',           sub:'QWERTY'},
+  {id:'tr',    name:'Turkish',           sub:'QWERTY'},
+  {id:'uk',    name:'Ukrainian',         sub:'ЙЦУКЕН'}
+];
+
+const LICENSE = `TactOS 1.0 — лицензионное соглашение
+================================================
+
+TactOS построена на свободном программном обеспечении Debian GNU/Linux.
+Установленные пакеты распространяются под собственными лицензиями
+(GNU GPL, LGPL, MIT, BSD, Apache 2.0 и другими). Полные тексты лицензий
+доступны в каталоге /usr/share/doc каждого пакета.
+
+1. ПОСТАВКА «КАК ЕСТЬ»
+   Программа предоставляется без каких-либо гарантий, в том числе без
+   подразумеваемых гарантий товарной пригодности и пригодности для
+   конкретной цели.
+
+2. ОТВЕТСТВЕННОСТЬ
+   Авторы и распространители не несут ответственности за любой ущерб,
+   возникший в результате использования или невозможности использования
+   системы, включая потерю данных.
+
+3. ДАННЫЕ ПОЛЬЗОВАТЕЛЯ
+   Установщик полностью стирает выбранный диск. Ответственность за
+   сохранность данных, хранившихся на нём, лежит на пользователе.
+
+4. ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ MICROSOFT
+   TactOS содержит Wine — свободную реализацию Windows API. Wine не
+   содержит кода Microsoft и не связан с Microsoft Corporation.
+   Для запуска .exe-программ может потребоваться их собственная лицензия.
+
+5. ТЕЛЕМЕТРИЯ
+   TactOS не собирает и не передаёт какие-либо данные. Сетевые соединения
+   выполняются только по вашей команде (обновления, браузер, загрузка ПО).
+
+6. ОБНОВЛЕНИЯ
+   Центр обновления обращается к GitHub и Debian mirrors, если у вас
+   включена сеть. Загружаются только перечисленные им файлы.
+
+Продолжая установку, вы подтверждаете, что ознакомились с этими
+условиями и принимаете их.`;
+
+/* ---------- transport: the shell bridge, with a plain-http fallback ---------- */
+async function api(path, body){
+  try{
+    const r = await fetch(path, body ? {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(body)
+    } : {});
+    if (!r.ok) return {ok:false, error:'HTTP ' + r.status};
+    return await r.json();
+  }catch(e){
+    return {ok:false, error:String(e)};
+  }
+}
+
+/* ---------- state ---------- */
+const S = {
+  step: 0,
+  lang: 'ru',
+  kbd: 'ru',
+  license: false,
+  user: 'touch',
+  pass: '',
+  host: 'tactos',
+  disk: null,
+  disks: [],
+  installing: false
+};
+
+/* ---------- rail ---------- */
+function renderRail(){
+  document.getElementById('rail').innerHTML = STEPS.map((s,i)=>{
+    const cls = i < S.step ? 'st done' : (i === S.step ? 'st active' : 'st');
+    return `<div class="${cls}"><span class="n">${i < S.step ? '✓' : i+1}</span>${s.label}</div>`;
+  }).join('');
+}
+
+/* ---------- panes ---------- */
+function showPane(id){
+  document.querySelectorAll('main > .pane').forEach(p=>{
+    p.classList.toggle('on', p.dataset.pane === id);
+  });
+}
+
+function renderLangs(){
+  document.getElementById('lang-grid').innerHTML = LANGS.map(l=>
+    `<button class="card${S.lang===l.id?' on':''}" data-lang="${l.id}">
+       <span class="flag">${l.flag}</span>
+       <span>${l.name}<small>${l.sub}</small></span>
+     </button>`).join('');
+  document.querySelectorAll('[data-lang]').forEach(b=>{
+    b.addEventListener('click', ()=>{ S.lang = b.dataset.lang; renderLangs(); updateButtons(); });
+  });
+}
+
+function renderKbds(){
+  document.getElementById('kbd-grid').innerHTML = KBDS.map(k=>
+    `<button class="card${S.kbd===k.id?' on':''}" data-kbd="${k.id}">
+       <span>⌨</span><span>${k.name}<small>${k.sub}</small></span>
+     </button>`).join('');
+  document.querySelectorAll('[data-kbd]').forEach(b=>{
+    b.addEventListener('click', ()=>{ S.kbd = b.dataset.kbd; renderKbds(); updateButtons(); });
+  });
+}
+
+async function renderDisks(){
+  const box = document.getElementById('disk-list');
+  box.innerHTML = '<div style="color:#7a7a84;font-size:13px">Поиск дисков…</div>';
+  const d = await api('/api/install/disks');
+  S.disks = (d && d.disks) || [];
+  if (!S.disks.length){
+    box.innerHTML = `<div class="warn" style="margin-top:0">
+      Диски не найдены. В виртуальной машине добавьте жёсткий диск,
+      на реальном ПК проверьте подключение накопителя.</div>`;
+    return;
+  }
+  box.innerHTML = S.disks.map(k=>`
+    <button class="disk${S.disk && S.disk.dev===k.dev?' on':''}" data-dev="${k.dev}">
+      <span><span class="dev">${k.dev}</span>
+        <span class="model">${k.model}</span>
+        ${k.removable?'<span class="tag">съёмный</span>':''}</span>
+      <span class="size">${k.size_gb} ГБ</span>
+    </button>`).join('');
+  document.querySelectorAll('[data-dev]').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      S.disk = S.disks.find(x=>x.dev === b.dataset.dev);
+      renderDisks();
+      updateButtons();     // selection alone does not re-enable "Далее"
+    });
+  });
+}
+
+function renderSummary(){
+  const rows = [
+    ['Язык', (LANGS.find(l=>l.id===S.lang)||{}).name || S.lang],
+    ['Раскладка', (KBDS.find(k=>k.id===S.kbd)||{}).name || S.kbd],
+    ['Лицензия', S.license ? 'принята' : 'не принята'],
+    ['Пользователь', S.user],
+    ['Пароль', S.pass ? 'задан' : 'без пароля'],
+    ['Компьютер', S.host],
+    ['Диск', S.disk ? `${S.disk.dev} · ${S.disk.size_gb} ГБ` : '—']
+  ];
+  document.getElementById('summary').innerHTML = rows.map(([k,v])=>
+    `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
+}
+
+/* ---------- validation ---------- */
+function validateUser(){
+  const name = document.getElementById('user-name');
+  const pass = document.getElementById('user-pass');
+  const pass2 = document.getElementById('user-pass2');
+  const host = document.getElementById('user-host');
+
+  S.user = name.value.trim();
+  S.pass = pass.value;
+  S.host = host.value.trim() || 'tactos';
+
+  const nameOk = /^[a-z][a-z0-9_-]{1,31}$/i.test(S.user);
+  document.getElementById('f-name').classList.toggle('err', !nameOk);
+
+  const passOk = !S.pass || S.pass.length >= 4;
+  const match = !S.pass || S.pass === pass2.value;
+  document.getElementById('f-pass2').classList.toggle('err', !match);
+  return nameOk && passOk && match;
+}
+
+/* ---------- navigation ---------- */
+function canAdvance(){
+  if (S.installing) return false;
+  switch (STEPS[S.step].id){
+    case 'license': return S.license;
+    case 'user':    return validateUser();
+    case 'disk':    return !!S.disk;
+    default:        return true;
+  }
+}
+
+function updateButtons(){
+  const next = document.getElementById('btn-next');
+  const back = document.getElementById('btn-back');
+  const id = STEPS[S.step].id;
+
+  back.style.visibility = S.step === 0 ? 'hidden' : 'visible';
+  back.disabled = S.installing;
+
+  if (S.installing){
+    next.textContent = 'Установка…';
+    next.disabled = true;
+    back.style.visibility = 'hidden';
+    return;
+  }
+  next.textContent = id === 'confirm' ? 'Установить' : 'Далее';
+  next.disabled = !canAdvance();
+}
+
+function goto(step){
+  S.step = Math.max(0, Math.min(STEPS.length - 1, step));
+  const id = STEPS[S.step].id;
+  showPane(id);
+  renderRail();
+  updateButtons();
+
+  if (id === 'disk') renderDisks();
+  if (id === 'confirm') renderSummary();
+}
+
+/* ---------- install ---------- */
+async function startInstall(){
+  if (!S.disk) return;
+  S.installing = true;
+  document.getElementById('prog').classList.add('on');
+  updateButtons();
+
+  const r = await api('/api/install/start', {
+    disk: S.disk.dev,
+    user: S.user,
+    password: S.pass,
+    hostname: S.host,
+    lang: S.lang,
+    keymap: S.kbd
+  });
+  if (!r.ok){
+    S.installing = false;
+    document.getElementById('prog').classList.remove('on');
+    updateButtons();
+    alert('Не удалось запустить установку: ' + (r.error || 'неизвестная ошибка'));
+    return;
+  }
+
+  const bar = document.getElementById('prog-bar');
+  const pct = document.getElementById('prog-pct');
+  const log = document.getElementById('prog-log');
+  let lastText = '';
+
+  let lastChange = Date.now();
+  let lastPct = -1;
+
+  const timer = setInterval(async ()=>{
+    const s = await api('/api/install/status');
+    bar.style.width = (s.pct || 0) + '%';
+    pct.textContent = (s.pct || 0) + '%';
+
+    if ((s.pct || 0) !== lastPct) { lastPct = s.pct || 0; lastChange = Date.now(); }
+    if (s.text && s.text !== lastText){
+      lastText = s.text;
+      lastChange = Date.now();
+      log.textContent += (log.textContent ? '\n' : '') + s.text;
+      log.scrollTop = log.scrollHeight;
+    }
+
+    // A dead installer used to leave the bar at 1% forever. Say so.
+    // 3 minutes: measuring free space with `du` or formatting a slow disk can
+    // legitimately produce no new line for a while. A genuinely dead installer
+    // is caught far sooner by the server-side watchdog.
+    if (!s.done && Date.now() - lastChange > 180000){
+      clearInterval(timer);
+      S.installing = false;
+      finish(false, 'Установщик не отвечает (' + pct.textContent +
+             '). Последний шаг: ' + (s.text || '—') +
+             '. Журнал: /tmp/tactos-install.log и /tmp/tactos-install.out');
+      return;
+    }
+
+    if (s.done){
+      clearInterval(timer);
+      S.installing = false;
+      if (s.ok) finish(true);
+      else finish(false, s.error || 'неизвестная ошибка');
+    }
+  }, 1200);
+}
+
+function finish(ok, error){
+  document.querySelector('main').innerHTML = ok ? `
+    <div class="pane on" style="display:flex;flex-direction:column;align-items:center;
+         justify-content:center;height:100%;text-align:center;gap:14px">
+      <div style="width:76px;height:76px;border-radius:50%;background:#12321b;
+           display:grid;place-items:center;font-size:38px;color:#6ee07a">✓</div>
+      <h2 style="margin:0">Установка завершена</h2>
+      <p class="lead" style="margin:0;text-align:center">
+        TactOS установлена на диск.<br>
+        Извлеките установочный носитель и нажмите «Перезагрузить» —
+        система загрузится с жёсткого диска.
+      </p>
+    </div>` : `
+    <div class="pane on" style="display:flex;flex-direction:column;align-items:center;
+         justify-content:center;height:100%;text-align:center;gap:14px">
+      <div style="width:76px;height:76px;border-radius:50%;background:#3a1212;
+           display:grid;place-items:center;font-size:38px;color:#ff6b5e">!</div>
+      <h2 style="margin:0">Установка прервана</h2>
+      <p class="lead" style="margin:0;text-align:center">${error}</p>
+    </div>`;
+
+  document.getElementById('rail').style.display = 'none';
+  const next = document.getElementById('btn-next');
+  const back = document.getElementById('btn-back');
+  back.style.visibility = ok ? 'hidden' : 'visible';
+  back.textContent = 'Повторить';
+  back.onclick = ()=>location.reload();
+  if (ok){
+    next.textContent = 'Перезагрузить';
+    next.disabled = false;
+    next.onclick = async ()=>{ await api('/api/power', {action:'reboot'}); };
+  } else {
+    next.style.display = 'none';
+  }
+}
+
+/* ---------- boot ---------- */
+document.getElementById('license-text').textContent = LICENSE;
+document.getElementById('license-ok').addEventListener('change', e=>{
+  S.license = e.target.checked;
+  updateButtons();
+});
+['user-name','user-pass','user-pass2','user-host'].forEach(id=>{
+  document.getElementById(id).addEventListener('input', updateButtons);
+});
+
+document.getElementById('btn-next').addEventListener('click', ()=>{
+  if (STEPS[S.step].id === 'confirm') startInstall();
+  else goto(S.step + 1);
+});
+document.getElementById('btn-back').addEventListener('click', ()=>goto(S.step - 1));
+
+renderLangs();
+renderKbds();
+renderRail();
+updateButtons();
+
+// version ribbon
+api('/api/version').then(v=>{
+  if (v && v.version) document.getElementById('ver').textContent = 'Debian 13 · ' + v.version;
+});
+
+// Esc cannot leave the installer, but F5 / Ctrl+R reload is fine
+window.addEventListener('keydown', e=>{
+  if (e.key === 'Escape') e.preventDefault();
+});
+</script>
+</body>
+</html>

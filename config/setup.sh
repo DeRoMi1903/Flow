@@ -51,7 +51,7 @@ apt-get update -q
 
 # ---------------------------------------------------------------- packages
 CORE_PKGS=(
-  ca-certificates curl wget less nano htop file unzip zip rsync usbutils
+  ca-certificates openssl curl wget less nano htop file unzip zip rsync usbutils
   pciutils kmod udev uuid-runtime
   dbus dbus-x11 polkitd pkexec sudo
   locales tzdata console-setup kbd
@@ -280,8 +280,20 @@ EOF
 # run once on first boot
 systemctl enable tactos-wineboot.service >/dev/null 2>&1 || true
 
-# показать реальный ход загрузки (не только splash) для отладки
-sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet"/' /etc/default/grub 2>/dev/null || true
+# Загрузка: без `splash` Plymouth вообще не запускается — вместо заставки
+# видна только текстовые сообщения ядра. loglevel=3 убирает лишний текст,
+# vt.global_cursor_default=0 прячет мигающий курсор поверх заставки.
+sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 vt.global_cursor_default=0"/' \
+  /etc/default/grub 2>/dev/null || true
+# закомментированный терминал: GRUB не должен рисовать свой текст поверх
+sed -i 's/^GRUB_TERMINAL=.*/#GRUB_TERMINAL=/' /etc/default/grub 2>/dev/null || true
+# и на всякий случай — тема GRUB в текстовый режим с минимальной задержкой
+cat >> /etc/default/grub <<'GRUBTAIL' 2>/dev/null || true
+GRUB_TIMEOUT=1
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_RECORDFAIL_TIMEOUT=1
+GRUBTAIL
+
 
 # autologin touch on VT1 (console -> startx -> touch shell)
 mkdir -p /etc/systemd/system/getty@tty1.service.d
@@ -381,6 +393,8 @@ FONTCONF2
   fi
 
   update-initramfs -u >/dev/null 2>&1 || true
+  # переписать конфиг GRUB, чтобы splash оказался в реальных пунктах меню
+  update-grub >/dev/null 2>&1 || grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
 fi
 
 chmod 644 /opt/tactos/tools/*.py 2>/dev/null || true

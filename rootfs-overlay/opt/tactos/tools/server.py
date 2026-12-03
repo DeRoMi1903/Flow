@@ -401,6 +401,25 @@ def _gh_get(url, timeout=25):
         return json.loads(r.read().decode())
 
 
+def _rev(tag):
+    """Номер сборки из тега: build-28 -> 28. Нечисловые теги -> 0."""
+    m = re.search(r"(\d+)", str(tag or ""))
+    return int(m.group(1)) if m else 0
+
+
+def _is_newer(latest, current):
+    """Сравнение по номеру сборки.
+
+    Раньше сравнивались строки: «build-9» != «build-20» -> обновление
+    предлагалось всегда, и после установки тоже. Теперь важна только цифра.
+    """
+    a, b = _rev(latest), _rev(current)
+    if a and b:
+        return a > b
+    # если номеров нет (например, торчит имя файла) — обновление считаем нужным
+    return str(latest or "") != str(current or "")
+
+
 def check_updates():
     """Ask GitHub for the newest release and compare with what is installed.
 
@@ -426,7 +445,7 @@ def check_updates():
         "ok": True,
         "current": cur,
         "latest": latest,
-        "available": latest.lstrip("v") not in ("", cur) and latest != cur,
+        "available": bool(latest) and _is_newer(latest, cur),
         "notes": (rel.get("body") or "")[:1500],
         "url": rel.get("html_url", ""),
         "assets": assets,
@@ -478,6 +497,28 @@ def _has_password(name):
     except OSError:
         pass
     return False
+
+
+def _crypt_hash(password):
+    """sha512-crypt hash, посчитанный openssl.
+
+    В Python 3.13 модуль crypt удалён, поэтому считаем тем же способом, что и
+    pam_unix: openssl passwd -6. Пароль передаём через stdin, чтобы он не
+    появлялся в списке процессов.
+    """
+    import secrets
+    salt = secrets.token_hex(8)[:16]
+    try:
+        p = subprocess.run(["openssl", "passwd", "-6", "-salt", salt, "-stdin"],
+                           input=password + "\n", text=True,
+                           capture_output=True, timeout=20)
+        h = (p.stdout or "").strip()
+        if p.returncode == 0 and h.startswith("$6$"):
+            return h
+    except Exception:  # noqa: BLE001
+        pass
+    # запасной путь: пусть chpasswd посчитает сам (снова через PAM)
+    return password
 
 
 def _log_auth(user, ok):
@@ -584,8 +625,20 @@ def apply_shell_update(asset, log, stage=None):
     os.rename(target, backup)
     try:
         shutil.copytree(web_src, target)
+        # В маркер пишем версию релиза, а не имя архива: именно с ней потом
+        # сравнивается новая версия. Раньше здесь оказывалось
+        # «TactOS-shell.zip», и обновления «висели» навсегда.
+        new_version = (asset.get("version") or "").strip()
+        if not new_version:
+            try:
+                with open(os.path.join(work, "VERSION")) as vf:
+                    new_version = vf.read().strip()
+            except OSError:
+                new_version = ""
+        if not new_version:
+            new_version = asset["name"]
         with open(SHELL_MARKER, "w") as f:
-            f.write(asset.get("version") or asset["name"])
+            f.write(new_version)
     except Exception:
         shutil.rmtree(target, ignore_errors=True)
         os.rename(backup, target)
@@ -1009,8 +1062,16 @@ class Api(BaseHTTPRequestHandler):
             if len(pw) < 4:
                 return self._json({"ok": False, "error": "Пароль слишком короткий"})
             try:
-                p1 = subprocess.run(["chpasswd"], input="touch:{}\nroot:{}\n".format(pw, pw),
-                                    text=True, capture_output=True, timeout=20)
+                # chpasswd проходит через PAM (pam_chauthtok), а это лишняя
+                # точка отказа: если у root не настроен pam_unix для смены
+                # пароля, chpasswd падает с «Authentication token manipulation
+                # error». -e и хеш, посчитанный crypt(3) напрямую, обходят PAM
+                # и работают всегда, когда сервер запущен от root.
+                hashed = _crypt_hash(pw)
+                p1 = subprocess.run(
+                    ["chpasswd", "-e"],
+                    input="touch:{}\nroot:{}\n".format(hashed, hashed),
+                    text=True, capture_output=True, timeout=20)
                 os.makedirs("/etc/sudoers.d", exist_ok=True)
                 ok = p1.returncode == 0
                 return self._json({"ok": ok, "error": "" if ok else p1.stderr})

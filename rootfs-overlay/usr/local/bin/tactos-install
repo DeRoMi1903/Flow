@@ -358,18 +358,27 @@ def install_grub(esp, root, disk):
             fail("GRUB не установился на диск (BIOS): " + (p.stderr or "")[:400])
 
     # grub.cfg must point at the real disk, not the live ISO
-    grubcfg = '''set timeout=5
+    # `splash` — обязателен: без него ядро не запускает Plymouth, и вместо
+    # заставки видна только консоль. Именно этого слова не хватало в build-28
+    # и раньше: тема лежала в образе, но ни разу не показывалась.
+    grubcfg = '''set timeout=1
 set default=0
+set timeout_style=hidden
 insmod all_video
 insmod gfxterm
 
 menuentry "TactOS" {
-    linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro quiet loglevel=3 vt.global_cursor_default=0
+    linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro quiet splash loglevel=3 vt.global_cursor_default=0
     initrd /boot/initrd.img
 }
 
 menuentry "TactOS — безопасный режим" {
-    linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro nomodeset quiet
+    linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro nomodeset quiet splash loglevel=3
+    initrd /boot/initrd.img
+}
+
+menuentry "TactOS — диагностика (без заставки)" {
+    linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro nomodeset loglevel=7
     initrd /boot/initrd.img
 }
 '''
@@ -467,6 +476,35 @@ def mark_installed(esp, account):
         run_root(["chmod", "755", "/mnt/tactos/usr/local/bin/tactos-firstboot"])
     # touch the marker read by the shell at boot
     write_root("/mnt/tactos/etc/tactos-installed", "installed=1\n")
+
+    # Заставка на установленной системе. Без `splash` в командной строке ядра
+    # Plymouth не запускается вообще, поэтому одного наличия темы мало.
+    log("Настройка заставки загрузки…", pct=94, step=7)
+    try:
+        with open("/mnt/tactos/etc/default/grub") as f:
+            grub = f.read()
+    except OSError:
+        grub = ""
+    import re as _re
+    grub = _re.sub(r"^GRUB_CMDLINE_LINUX_DEFAULT=.*$",
+                   'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 '
+                   'vt.global_cursor_default=0"', grub, flags=_re.M)
+    if "GRUB_CMDLINE_LINUX_DEFAULT=" not in grub:
+        grub += '\nGRUB_CMDLINE_LINUX_DEFAULT="quiet splash loglevel=3 vt.global_cursor_default=0"\n'
+    grub = _re.sub(r"^GRUB_TIMEOUT_STYLE=.*$", "GRUB_TIMEOUT_STYLE=hidden", grub, flags=_re.M)
+    write_root("/mnt/tactos/etc/default/grub", grub)
+    # тема Plymouth должна быть выбрана в конфиге диска
+    write_root("/mnt/tactos/etc/plymouth/plymouthd.conf",
+               "[Daemon]\nTheme=tactos\n")
+    # и initramfs диска должен содержать заставку
+    for cmd in (["update-initramfs", "-u", "-k", "all"], ["update-grub"]):
+        p = run_root(["chroot", "/mnt/tactos"] + cmd)
+        if p.returncode != 0:
+            # не валим установку: система рабочая и без заставки
+            log("Предупреждение (%s): %s" % (cmd[0],
+                (p.stderr or p.stdout or "").strip()[:200]))
+        else:
+            log("%s — готово" % cmd[0])
     # Автовход на диск переносим тот же, что в образе.
     # Раньше здесь заново прописывался `agetty --autologin`, а он идёт через
     # login(1) и PAM — то есть установленная система возвращалась к той самой

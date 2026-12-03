@@ -84,6 +84,15 @@ for f in usr/bin/Xorg usr/bin/openbox opt/tactos/tools/server.py \
   fi
 done
 
+# В меню загрузки обязательно должен быть splash, иначе Plymouth не стартует
+if [ -f "$CHROOT/boot/grub/grub.cfg" ]; then
+  if ! grep -q "splash" "$CHROOT/boot/grub/grub.cfg"; then
+    echo "FATAL: в /boot/grub/grub.cfg нет 'splash' — заставка не запустится" >&2
+    exit 1
+  fi
+  echo "  grub.cfg: splash есть"
+fi
+
 # Заставка должна не просто лежать, а быть рабочей: тема выбрана, картинки
 # на месте, шрифт для процентов установлен (Plymouth рисует текст через
 # label-freetype, и без шрифта молча остаётся без надписей).
