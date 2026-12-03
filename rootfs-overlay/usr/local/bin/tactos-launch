@@ -7,14 +7,11 @@ fi
 # Bring X up; if it fails there is no desktop to fall back to, so say why on the
 # console instead of returning to a bare prompt.
 if ! startx /usr/local/bin/tactos-session -- :0 vt1 -keeptty -nolisten tcp; then
-    clear
+    # Одна строка вместо простыни. Подробности — в журналах, путь к ним
+    # печатается здесь же, но без «страшного» оформления: экран загрузки
+    # не должен выглядеть как отчёт об аварии.
     echo
-    echo "  TactOS: графический интерфейс не запустился."
-    echo
-    echo "  Журнал X-сервера:  /var/log/Xorg.0.log"
-    echo "  Журнал сессии:     /tmp/tactos-session.log"
-    echo
-    echo "  Консоль остаётся доступной. Команда для повторной попытки:"
-    echo "      tactos-launch"
+    echo "  TactOS: графика не поднялась, повтор — tactos-launch"
+    echo "  журналы: /var/log/Xorg.0.log · /tmp/tactos-session.log"
     echo
 fi

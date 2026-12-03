@@ -1,13 +1,24 @@
 #!/bin/bash
-# Create/refresh the Wine prefix for the touch user (idempotent)
-export HOME=/home/touch
-export WINEPREFIX=/home/touch/.wine
+# Create/refresh the Wine prefix for whoever logged in (idempotent)
+# TactOS: имя учётной записи не зашито в образ — его выбирают при входе.
+# /run/tactos/session-user пишет бэкенд после успешного входа.
+WHO="${TACTOS_USER:-}"
+if [ -z "$WHO" ] && [ -r /run/tactos/session-user ]; then
+    WHO="$(cat /run/tactos/session-user)"
+fi
+if [ -z "$WHO" ] || ! getent passwd "$WHO" >/dev/null 2>&1; then
+    WHO="$(id -un)"
+fi
+WHOME="$(getent passwd "$WHO" | cut -d: -f6)"
+
+export HOME="$WHOME"
+export WINEPREFIX="$WHOME/.wine"
 export WINEDLLOVERRIDES="mscoree,mshtml="
 export DISPLAY=:0
-runuser -u touch -- mkdir -p /home/touch/.wine
-if [ ! -f /home/touch/.wine/system.reg ]; then
-    runuser -u touch -- env WINEPREFIX=$WINEPREFIX WINEDLLOVERRIDES=$WINEDLLOVERRIDES wineboot -u >/tmp/wineboot.log 2>&1 || true
+runuser -u "$WHO" -- mkdir -p "$WINEPREFIX"
+if [ ! -f "$WINEPREFIX/system.reg" ]; then
+    runuser -u "$WHO" -- env WINEPREFIX=$WINEPREFIX WINEDLLOVERRIDES=$WINEDLLOVERRIDES wineboot -u >/tmp/wineboot.log 2>&1 || true
 fi
 # sensible defaults: Windows 10, no crash dialogs
-runuser -u touch -- env WINEPREFIX=$WINEPREFIX WINEDLLOVERRIDES=$WINEDLLOVERRIDES winetricks -q --force win10 >/dev/null 2>&1 || true
+runuser -u "$WHO" -- env WINEPREFIX=$WINEPREFIX WINEDLLOVERRIDES=$WINEDLLOVERRIDES winetricks -q --force win10 >/dev/null 2>&1 || true
 exit 0

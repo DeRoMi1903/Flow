@@ -884,7 +884,7 @@ const APPS = {
   update: {nm:'Обновления',      ic:svg('update',28), act:()=>{openSettings(); setTab('update'); runUpdate();}},
   mail:   {nm:'Почта',           ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><rect x="2" y="5" width="20" height="14" rx="3" fill="#3b82f6"/><path d="M3.5 7l8.5 6 8.5-6" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`, act:()=>toast('Почта','Почтовый клиент появится после подключения учётной записи')},
   store:  {nm:'Магазин',         ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none"><rect x="2" y="3" width="20" height="18" rx="4" fill="#e8f4ff"/><path d="M7 8l5 3 5-3M7 8v8h10V8" stroke="#0067c0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`, act:()=>toast('Магазин','Установка программ — приложение «Установка программ» в меню Пуск')},
-  image:  {nm:'Фотографии',      ic:svg('pic',28), act:()=>{openWin('win-files'); expGo('/home/touch/Pictures');}},
+  image:  {nm:'Фотографии',      ic:svg('pic',28), act:()=>{openWin('win-files'); expGo(H('Pictures'));}},
   games:  {nm:'Игры',            ic:svgGame(28), act:()=>openGames()},
   browser:{nm:'Браузер',         ic:svgBrowser(28), act:()=>openBrowser()},
   snip:   {nm:'Экран-ножницы',   ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#0067c0" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M20 4L8.2 15.8M8.2 8.2L20 20"/></svg>`, act:()=>openSnip()},
@@ -1101,6 +1101,11 @@ const LiveWall = (() => {
 })();
 
 /* ---------- state ---------- */
+/* Home directory of the logged-in account. Nothing about the user name is
+   baked into the image any more, so it is asked from the backend once. */
+let HOME = '/home/user';
+const H = (...p) => p.length ? HOME + '/' + p.join('/') : HOME;
+
 const state = {
   running:new Set(),
   wifi:true, bt:false, air:false,
@@ -1143,9 +1148,9 @@ function toggleTheme(){ applyTheme(state.theme==='light'?'dark':'light'); }
 const DESK = [
   {nm:'Этот компьютер', ic:svgFolder(44), act:()=>openWin('win-files')},
   {nm:'Корзина', ic:`<svg width="44" height="44" viewBox="0 0 48 48"><path d="M12 14h24l-2 28a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3z" fill="#cde3f7" stroke="#9ab8d6" stroke-width="1.6"/><path d="M10 12h28" stroke="#9ab8d6" stroke-width="2" stroke-linecap="round"/><path d="M19 7h10v5H19z" fill="#e2eefb" stroke="#9ab8d6" stroke-width="1.6"/><path d="M20 22v14M24 22v14M28 22v14" stroke="#9ab8d6" stroke-width="1.6" stroke-linecap="round"/></svg>`, act:()=>toast('Корзина','Корзина пуста')},
-  {nm:'Документы', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Documents');}},
-  {nm:'Загрузки',  ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Downloads');}},
-  {nm:'Изображения', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo('/home/touch/Pictures');}},
+  {nm:'Документы', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Documents'));}},
+  {nm:'Загрузки',  ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Downloads'));}},
+  {nm:'Изображения', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Pictures'));}},
   {nm:'Установить TactOS', ic:svgDisk(44), act:()=>{
       // leave the live desktop and hand the screen to the wizard
       fetch('/api/ui/open', {method:'POST',
@@ -1260,7 +1265,7 @@ function renderStart(){
   rec.innerHTML='';
   [['Добро пожаловать в TactOS','Советы по работе с интерфейсом', null],
    ['TactOS 11','Сенсорный режим включён', null],
-   ['Загрузки','Недавние файлы из папки «Загрузки»', ()=>{openWin('win-files'); expGo('/home/touch/Downloads');}]
+   ['Загрузки','Недавние файлы из папки «Загрузки»', ()=>{openWin('win-files'); expGo(H('Downloads'));}]
   ].forEach(([t,s,act])=>{
     const b = el('button','rec-item');
     b.innerHTML = svg('info',24) + `<div style="flex:1;text-align:left"><div class="ri-name">${t}</div><div class="ri-sub">${s}</div></div>`;
@@ -1316,7 +1321,7 @@ $('#qs-night').addEventListener('click', ()=>{ toggleTheme(); syncQs(); });
 $('#qs-air').addEventListener('click', ()=>{ state.air=!state.air; syncQs(); });
 $('#qs-kb').addEventListener('click', ()=>{ closeFlies(); sysLaunch('keyboard'); });
 $('#qs-term').addEventListener('click', ()=>{ closeFlies(); sysLaunch('terminal'); });
-$('#qs-shot').addEventListener('click', ()=>{ closeFlies(); api('/api/screenshot',{}).then(r=>toast('Снимок экрана', r.ok?'Сохранён в /home/touch/Pictures':(r.error||'не удалось'), !r.ok)); });
+$('#qs-shot').addEventListener('click', ()=>{ closeFlies(); api('/api/screenshot',{}).then(r=>toast('Снимок экрана', r.ok?('Сохранён в ' + H('Pictures')):(r.error||'не удалось'), !r.ok)); });
 $('#qs-set').addEventListener('click', ()=>{ closeFlies(); openSettings(); });
 $('#qs-bright').addEventListener('click', ()=>{ $('#qs-brg').focus(); });
 $('#qs-gear').addEventListener('click', ()=>{ closeFlies(); openSettings(); });
@@ -1679,7 +1684,7 @@ async function runUpdate(){
 }
 
 /* ---------- explorer ---------- */
-let expPath = '/home/touch';
+let expPath = HOME;
 async function expGo(path){
   openWin('win-files');
   expPath = path;
@@ -1689,10 +1694,10 @@ async function expGo(path){
   if (d.error){ files.innerHTML = `<div class="exp-empty">${d.error}</div>`; return; }
   const side = $('#exp-side');
   const quick = [
-    ['home','Домашняя папка','/home/touch'],
-    ['down','Загрузки','/home/touch/Downloads'],
-    ['doc' in I ? 'info' : 'info','Документы','/home/touch/Documents'],
-    ['pic','Изображения','/home/touch/Pictures'],
+    ['home','Домашняя папка',HOME],
+    ['down','Загрузки',H('Downloads')],
+    ['doc' in I ? 'info' : 'info','Документы',H('Documents')],
+    ['pic','Изображения',H('Pictures')],
   ];
   side.innerHTML = quick.map(([i,n,p])=>`<div class="side-i${p===path?' on':''}" data-p="${p}">${svg(i,17)}${n}</div>`).join('')
     + `<div class="side-i" data-p="/media">${svg('usb',17)}USB-накопители</div>`
@@ -1730,7 +1735,7 @@ $('#exp-back').addEventListener('click', ()=>{
   const p = expPath === '/' ? '/' : expPath.split('/').slice(0,-1).join('/') || '/';
   expGo(p);
 });
-$('#exp-home').addEventListener('click', ()=>expGo('/home/touch'));
+$('#exp-home').addEventListener('click', ()=>expGo(HOME));
 $('#exp-refresh').addEventListener('click', ()=>expGo(expPath));
 
 /* ---------- install app ---------- */
@@ -1856,7 +1861,17 @@ function wake(){ document.body.classList.remove('idle'); clearTimeout(idleT);
 /* ---------- boot ---------- */
 
 /* ---------- first boot / install offer ---------- */
-(async function firstBoot(){
+async function resolveHome(){
+  // The account name is chosen at login, so the home path is never a constant.
+  try{
+    const d = await api('/api/info');
+    if (d && d.home) HOME = d.home;
+    expPath = HOME;
+  }catch(e){ /* backend not up yet: the fallback path keeps the UI usable */ }
+}
+
+async function firstBoot(){
+  await resolveHome();
   const r = await api('/api/installed');
   const installed = !!(r && r.installed);
 
@@ -1881,18 +1896,23 @@ function wake(){ document.body.classList.remove('idle'); clearTimeout(idleT);
             'Откройте «Установить TactOS», чтобы поставить систему на диск', false, 9000);
     }, 2500);
   }
-})();
+}
+
+/* Порядок важен: сначала узнаём дом пользователя, потом рисуем рабочий стол,
+   иначе иконки «Документы/Загрузки» уедут в чужой каталог. */
+firstBoot().finally(()=>{
+  renderDesktopDesktop();
+  renderTaskbar();
+  renderStart();
+  renderNotif();
+  tickClock();
+  pollStatus();
+  setTimeout(()=>{
+    toast('Добро пожаловать в TactOS','Система готова к работе. Откройте «Пуск» в панели задач.');
+  }, 900);
+});
 
 applyTheme(state.theme);
-renderDesktopDesktop();
-renderTaskbar();
-renderStart();
-renderNotif();
-tickClock();
-pollStatus();
-setTimeout(()=>{
-  toast('Добро пожаловать в TactOS','Система готова к работе. Откройте «Пуск» в панели задач.');
-}, 900);
 if (localStorage.getItem('tactos-live-wall') === '1' && LiveWall) LiveWall.enable(true);
 
 /* ---------- палитра команд (Ctrl+K) ----------

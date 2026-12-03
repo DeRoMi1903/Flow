@@ -119,17 +119,21 @@ Environment=LOADKEYS=1
 EOF
 
 # ---------------------------------------------------------------- users
-groupadd -f touch 2>/dev/null || true
-if ! id touch >/dev/null 2>&1; then
-  useradd -m -g touch -s /bin/bash -c "TactOS user" touch \
-    || useradd -m -g touch -s /bin/bash touch
-fi
+# В образе НЕТ заранее созданного пользователя: имя выбирает человек на
+# экране входа при первом запуске (и там же создаётся учётная запись).
+# Раньше здесь создавался «touch», и это превращалось в зашитое имя по
+# умолчанию: система входила под ним, не спрашивая, а сменить его можно было
+# только установщиком. Теперь создавать нечего — только обязательные группы,
+# чтобы useradd в greeter сразу добавил учётку куда надо.
+#
+# root остаётся с пустым паролем и без прямого входа: попасть в систему
+# можно только через экран входа, а root — служебная учётка.
 for grp in sudo audio video plugdev netdev input render; do
   getent group "$grp" >/dev/null || groupadd -f "$grp"
-  usermod -aG "$grp" touch 2>/dev/null || true
 done
-echo 'touch:touch' | chpasswd
-echo 'root:root' | chpasswd
+passwd -d root 2>/dev/null || true
+# Экран входа завершается только вместе с сеансом; при отладке его можно
+# выключить, создав /etc/tactos-skip-greeter.
 
 # ---------------------------------------------------------------- hostname / locale
 echo tactos > /etc/hostname
@@ -308,35 +312,31 @@ mkdir -p /etc/systemd/system/getty@tty1.service.d
 # works (only the -f auto-login path is broken), so the user can always get in.
 systemctl enable getty@tty2.service >/dev/null 2>&1 || true
 
-# --- защита от чужого автовхода ---------------------------------------------
-# live-config приносит собственный systemd-генератор, который пишет
+# --- вход и защита от чужого автовхода ---------------------------------------
+# Раньше здесь был автовход под зашитым «touch». Теперь имени нет: getty
+# остаётся обычным getty, а графический вход делает экран TactOS (greeter)
+# внутри X-сеанса. Поэтому автовход не нужен вообще — не нужен и agetty
+# с --autologin, который до этого входил под несуществующей учёткой.
+#
+# live-config при этом всё равно приносит systemd-генератор, который пишет
 # /run/systemd/generator/getty@tty1.service.d/live-config_autologin.conf
-# с --autologin user. Этот каталог в /run и перекрывает наш autologin.conf
-# из /etc: getty запускал agetty с несуществующей учёткой user, и на экране
-# появлялось «tactos login: user (automatic login) / Authentication failure».
-# Генератор не смотрит live-config.nocomponents, а имя по умолчанию берёт
-# из /etc/live/config.conf — поэтому пишем туда правильное.
+# с --autologin user. Генератор не смотрит live-config.nocomponents, а имя
+# по умолчанию берёт из /etc/live/config.conf — поэтому:
+#   1) говорим live-config правильное имя хоста (имя пользователя больше не
+#      задаём: его выбирает человек при входе);
+#   2) глушим генератор совсем (это делает build.sh после установки пакета);
+#   3) на getty@tty1 не остаётся drop-in с автовходом — tty1 занимает сеанс
+#      TactOS, а консоль tty2 остаётся страховкой с обычным входом.
 mkdir -p /etc/live/config.conf.d
 cat > /etc/live/config.conf.d/tactos.conf <<'EOF'
-# TactOS: автовход делает tactos-autologin (см. getty@tty1), а не live-config.
-LIVE_USERNAME="touch"
+# TactOS: автовход не используется — вход выполняет экран TactOS.
+# Имя пользователя здесь намеренно не задано.
 LIVE_HOSTNAME="tactos"
 EOF
 
-# Юнит-маска: даже если генератор что-то создаст в /run, наш drop-in
-# побеждает, потому что /etc/systemd/system имеет приоритет над /run/generator.
-mkdir -p /etc/systemd/system/getty@tty1.service.d
-cat > /etc/systemd/system/getty@tty1.service.d/zz-tactos-autologin.conf <<'EOF'
-[Service]
-Type=idle
-ExecStart=
-ExecStart=-/usr/local/bin/tactos-autologin touch tty1
-StandardInput=tty
-StandardOutput=tty
-TTYPath=/dev/tty1
-TTYReset=yes
-TTYVHangup=yes
-EOF
+# tty2 — аварийная консоль с обычным входом: если экран входа не поднимется,
+# всегда можно войти под своей учёткой и починить систему.
+systemctl enable getty@tty2.service >/dev/null 2>&1 || true
 
 # На всякий случай убираем генератор live-config из образа совсем:
 # автовход у нас свой, а лишний генератор — источник таких сюрпризов.

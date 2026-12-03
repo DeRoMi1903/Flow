@@ -24,9 +24,80 @@ from urllib.parse import urlparse, parse_qs, unquote
 VERSION = "2.0-beta"
 CODENAME = "Takt"
 WEB_DIR = "/opt/tactos/shell/web"
-NOTES_FILE = "/home/touch/.tactos/notes.txt"
-DOWNLOAD_DIR = "/home/touch/Downloads"
-HOME_DIRS = ["/home/touch/Desktop", "/home/touch/Documents", "/home/touch/Downloads", "/home/touch/Pictures"]
+
+
+def current_user():
+    """The account the desktop belongs to — the one that logged in.
+
+    Nothing is hard-coded any more: the greeter creates the account, so the
+    name is only known at run time. Resolution order:
+      1. /run/tactos/session-user  — written by tactos-autologin (greeter path)
+      2. $TACTOS_USER              — set by the session script when it knows
+      3. the first human account (uid >= 1000) that is not a system one
+      4. "user"                    — last resort so the paths are at least sane
+    """
+    for path in ("/run/tactos/session-user",):
+        try:
+            with open(path) as f:
+                name = f.read().strip()
+            if name and re.match(r"^[a-zA-Z0-9._-]+$", name):
+                return name
+        except OSError:
+            pass
+    env = os.environ.get("TACTOS_USER", "").strip()
+    if env and re.match(r"^[a-zA-Z0-9._-]+$", env):
+        return env
+    try:
+        with open("/etc/passwd") as f:
+            for line in f:
+                p = line.rstrip("\n").split(":")
+                if len(p) < 7:
+                    continue
+                try:
+                    uid = int(p[2])
+                except ValueError:
+                    continue
+                if uid < 1000 or uid >= 65000:
+                    continue
+                if p[6].endswith(("nologin", "false", "sync")):
+                    continue
+                if p[0] == "nobody":
+                    continue
+                return p[0]
+    except OSError:
+        pass
+    return "user"
+
+
+def user_home(name=None):
+    """Home directory of an account, straight from /etc/passwd."""
+    name = name or current_user()
+    try:
+        with open("/etc/passwd") as f:
+            for line in f:
+                p = line.rstrip("\n").split(":")
+                if len(p) >= 6 and p[0] == name:
+                    return p[5]
+    except OSError:
+        pass
+    return "/home/" + name
+
+
+def path_in_home(*parts):
+    return os.path.join(user_home(), *parts)
+
+
+def notes_file():
+    return path_in_home(".tactos", "notes.txt")
+
+
+def download_dir():
+    return path_in_home("Downloads")
+
+
+def home_dirs():
+    return [path_in_home("Desktop"), path_in_home("Documents"),
+            path_in_home("Downloads"), path_in_home("Pictures")]
 
 PACKAGES = {
     "files": [["pcmanfm", "gtk3"]],
@@ -100,9 +171,10 @@ def apt_install(pkgs, log_lines=None, timeout=1500):
 def launch(cmd, ui=True):
     env = dict(os.environ)
     env.setdefault("DISPLAY", ":0")
-    env["XAUTHORITY"] = "/home/touch/.Xauthority"
-    env["HOME"] = "/home/touch"
-    as_touch = ["runuser", "-u", "touch", "--"] if os.geteuid() == 0 else []
+    who = current_user()
+    env["XAUTHORITY"] = path_in_home(".Xauthority")
+    env["HOME"] = user_home(who)
+    as_touch = ["runuser", "-u", who, "--"] if os.geteuid() == 0 else []
     full = as_touch + cmd
     try:
         subprocess.Popen(full, env=env, stdout=subprocess.DEVNULL,
@@ -140,7 +212,7 @@ APP_CMDS = {
 
 def try_launch(ui_key):
     if ui_key == "exe":
-        ok, err = launch(["runuser", "-u", "touch", "--",
+        ok, err = launch(["runuser", "-u", current_user(), "--",
                           "/usr/local/bin/tactos-exe-picker"])
         return ok, err
     for cmd in APP_CMDS.get(ui_key, []):
@@ -210,7 +282,7 @@ def user_env():
     """Environment for talking to the touch user's PipeWire/Pulse session."""
     env = dict(os.environ)
     try:
-        uid = pwd.getpwnam("touch").pw_uid
+        uid = pwd.getpwnam(current_user()).pw_uid
         env["XDG_RUNTIME_DIR"] = "/run/user/{}".format(uid)
         env["PULSE_SERVER"] = "unix:/run/user/{}/pulse/native".format(uid)
     except KeyError:
@@ -317,7 +389,7 @@ EXE_SKIP = {"/proc", "/sys", "/dev", "/run", "/snap"}
 
 
 def find_exe(limit=40):
-    roots = ["/home/touch", "/media", "/mnt"]
+    roots = [user_home(), "/media", "/mnt"]
     found = []
     paths_seen = set()
     seen = set()
@@ -352,12 +424,13 @@ def find_exe(limit=40):
 def wine_launch(path):
     env = dict(os.environ)
     env["DISPLAY"] = ":0"
-    env["HOME"] = "/home/touch"
-    env["XAUTHORITY"] = "/home/touch/.Xauthority"
+    who = current_user()
+    env["HOME"] = user_home(who)
+    env["XAUTHORITY"] = path_in_home(".Xauthority")
     if not env.get("WINEPREFIX"):
-        env["WINEPREFIX"] = "/home/touch/.wine"
+        env["WINEPREFIX"] = path_in_home(".wine")
     try:
-        subprocess.Popen(["runuser", "-u", "touch", "--", "wine", path],
+        subprocess.Popen(["runuser", "-u", who, "--", "wine", path],
                          env=env, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
         return True, ""
@@ -630,8 +703,120 @@ def list_users():
                             "has_password": _has_password(name)})
     except OSError:
         pass
-    out.sort(key=lambda u: u["user"] != "touch")   # default account first
+    me = current_user()
+    out.sort(key=lambda u: u["user"] != me)        # the logged-in account first
     return out
+
+
+SESSION_USER_FILE = "/run/tactos/session-user"
+
+
+def _account_exists(name):
+    """Есть ли такая учётная запись — по /etc/passwd, а не по каталогу в /home.
+
+    Пустой /home/<имя> ничего не доказывает: каталог мог остаться от прошлой
+    установки, а записи в passwd уже нет.
+    """
+    try:
+        with open("/etc/passwd") as f:
+            for line in f:
+                if line.split(":", 1)[0] == name:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def mark_session_user(name):
+    """Отметить, кто вошёл.
+
+    Файл читают: tactos-greeter (по нему уступает место сеансу), сеанс
+    (TACTOS_USER) и этот же бэкенд через current_user(). Права 0644 —
+    читать должен любой, писать — только root.
+    """
+    try:
+        os.makedirs(os.path.dirname(SESSION_USER_FILE), mode=0o755, exist_ok=True)
+        with open(SESSION_USER_FILE, "w") as f:
+            f.write(name + "\n")
+        os.chmod(SESSION_USER_FILE, 0o644)
+        return True
+    except OSError:
+        return False
+
+
+def create_account(name, password=""):
+    """Создать человеческую учётную запись: дом, группы, оболочка, пароль.
+
+    Пустой пароль означает вход без пароля — на сенсорной панели это удобнее
+    и не мешает: экран входа всё равно спрашивает, кого впустить.
+    """
+    home = "/home/" + name
+    try:
+        # Никакого предварительного groupadd: useradd сам заводит одноимённую
+        # группу. Если создать её заранее, useradd падает с «group exists» —
+        # проверено на живом прогоне, именно так экран входа ломался.
+        p = subprocess.run(["useradd", "-m", "-s", "/bin/bash", "-c", "TactOS user",
+                            name], capture_output=True, text=True, timeout=30)
+        if p.returncode != 0:
+            return False, (p.stderr or "useradd завершился с ошибкой").strip()
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+
+    # обязательные группы; отсутствующую создаём, иначе usermod откажет
+    for grp in ("sudo", "audio", "video", "plugdev", "netdev", "input", "render"):
+        try:
+            if subprocess.run(["getent", "group", grp], timeout=10,
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode != 0:
+                subprocess.run(["groupadd", "-f", grp], timeout=10,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["usermod", "-aG", grp, name], timeout=20,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001
+            pass
+
+    if password:
+        try:
+            subprocess.run(["chpasswd"], input="%s:%s\n" % (name, password),
+                           text=True, timeout=20, check=True)
+        except Exception as exc:  # noqa: BLE001
+            return False, "пароль не установлен: %s" % exc
+    else:
+        # passwd -d снимает пароль полностью: вход без вопросов
+        subprocess.run(["passwd", "-d", name], timeout=20,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # стартовые каталоги, чтобы Проводник не открывался в пустоту
+    for sub in ("Desktop", "Documents", "Downloads", "Pictures", ".tactos"):
+        d = os.path.join(home, sub)
+        try:
+            os.makedirs(d, mode=0o755, exist_ok=True)
+            _chown_tree(d, name)
+        except OSError:
+            pass
+    _chown_tree(home, name)
+    return True, ""
+
+
+def _chown_tree(path, name):
+    """Отдать каталог пользователю (владелец + группа)."""
+    try:
+        import pwd as _pwd
+        pw = _pwd.getpwnam(name)
+        for root, dirs, files in os.walk(path):
+            os.chown(root, pw.pw_uid, pw.pw_gid)
+            for d in dirs:
+                try:
+                    os.chown(os.path.join(root, d), pw.pw_uid, pw.pw_gid)
+                except OSError:
+                    pass
+            for f in files:
+                try:
+                    os.chown(os.path.join(root, f), pw.pw_uid, pw.pw_gid)
+                except OSError:
+                    pass
+    except (KeyError, OSError):
+        pass
 
 
 def _has_password(name):
@@ -919,6 +1104,8 @@ class Api(BaseHTTPRequestHandler):
             return self._file(os.path.join(WEB_DIR, "index.html"), "text/html; charset=utf-8")
         if p == "/install":
             return self._file(os.path.join(WEB_DIR, "install.html"), "text/html; charset=utf-8")
+        if p in ("/login", "/login.html"):
+            return self._file(os.path.join(WEB_DIR, "login.html"), "text/html; charset=utf-8")
         if p in ("/lock", "/lock.html"):
             return self._file(os.path.join(WEB_DIR, "lock.html"), "text/html; charset=utf-8")
         if p in ("/update", "/update.html"):
@@ -967,14 +1154,18 @@ class Api(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 pass
             kern = os.uname().release
+            # The shell must not guess where the user's home is: the name is
+            # chosen in the greeter, so the backend is the one authority.
+            me = current_user()
             return self._json({"os_name": "TactOS {} «{}»".format(VERSION, CODENAME),
-                               "kernel": kern, "mem": mem, "uptime": up})
+                               "kernel": kern, "mem": mem, "uptime": up,
+                               "user": me, "home": user_home(me)})
         if p == "/api/wifi":
             return self._json({"networks": wifi_list()})
         if p == "/api/exe":
             return self._json({"entries": find_exe()})
         if p == "/api/files":
-            path = q.get("path", ["/home/touch"])[0]
+            path = q.get("path", [user_home()])[0]
             path = os.path.normpath(path)
             if not path.startswith("/"):
                 path = "/"
@@ -998,7 +1189,7 @@ class Api(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         if p == "/api/notes":
             try:
-                with open(NOTES_FILE) as f:
+                with open(notes_file()) as f:
                     return self._json({"content": f.read()})
             except OSError:
                 return self._json({"content": ""})
@@ -1120,7 +1311,7 @@ class Api(BaseHTTPRequestHandler):
                 # иначе Проводник и ножницы не смогут туда писать
                 try:
                     import pwd as _pwd
-                    pw = _pwd.getpwnam("touch")
+                    pw = _pwd.getpwnam(current_user())
                     os.chown(d, pw.pw_uid, pw.pw_gid)
                 except Exception:  # noqa: BLE001
                     pass
@@ -1174,7 +1365,7 @@ class Api(BaseHTTPRequestHandler):
                 # absolute interpreter + absolute script: immune to secure_path
                 # and to `env` resolving a different python3
                 cmd = ["/usr/bin/python3", INSTALLER_BIN, "--disk", dev,
-                       "--user", str(body.get("user") or "touch"),
+                       "--user", str(body.get("user") or current_user()),
                        "--hostname", str(body.get("hostname") or "tactos"),
                        "--lang", str(body.get("lang") or "ru"),
                        "--keymap", str(body.get("keymap") or "us")]
@@ -1236,8 +1427,44 @@ class Api(BaseHTTPRequestHandler):
             threading.Thread(target=update_worker, daemon=True).start()
             return self._json({"ok": True})
 
+        if p == "/api/login":
+            # Вход в greeter. Отличие от /api/unlock: здесь проверка пароля —
+            # это завершение экрана входа. Файл /run/tactos/session-user
+            # сообщает tactos-greeter, что можно уступать место сеансу.
+            user = str(body.get("user") or "")
+            pw = body.get("password") or ""
+            if not re.match(r"^[a-zA-Z0-9._-]+$", user):
+                return self._json({"ok": False, "error": "Неверное имя"})
+            if not _account_exists(user):
+                return self._json({"ok": False, "error": "Нет такой учётной записи"})
+            if _has_password(user):
+                ok = verify_password(user, pw)
+            else:
+                ok = True           # пустой пароль — вход разрешён
+            _log_auth(user, ok)
+            if not ok:
+                return self._json({"ok": False, "error": "Неверный пароль"})
+            mark_session_user(user)
+            return self._json({"ok": True, "user": user})
+
+        if p == "/api/create-user":
+            name = str(body.get("user") or "").strip().lower()
+            pw = body.get("password") or ""
+            if not re.match(r"^[a-z][a-z0-9_-]{1,31}$", name):
+                return self._json({"ok": False,
+                                   "error": "Имя: латиница, цифры, - и _, от 2 до 32 символов"})
+            if _account_exists(name):
+                return self._json({"ok": False, "error": "Такая учётная запись уже есть"})
+            if pw and len(str(pw)) < 4:
+                return self._json({"ok": False, "error": "Пароль короче 4 символов"})
+            ok, err = create_account(name, str(pw))
+            if not ok:
+                return self._json({"ok": False, "error": err})
+            mark_session_user(name)
+            return self._json({"ok": True, "user": name})
+
         if p == "/api/unlock":
-            user = str(body.get("user") or "touch")
+            user = str(body.get("user") or current_user())
             pw = body.get("password") or ""
             ok = verify_password(user, pw)
             _log_auth(user, ok)
@@ -1272,10 +1499,13 @@ class Api(BaseHTTPRequestHandler):
 
         if p == "/api/notes":
             try:
-                os.makedirs(os.path.dirname(NOTES_FILE), exist_ok=True)
-                with open(NOTES_FILE, "w") as f:
+                nfile = notes_file()
+                os.makedirs(os.path.dirname(nfile), exist_ok=True)
+                with open(nfile, "w") as f:
                     f.write(body.get("content", ""))
-                subprocess.run(["chown", "-R", "touch:touch", "/home/touch/.tactos"])
+                who = current_user()
+                subprocess.run(["chown", "-R", "%s:%s" % (who, who),
+                                os.path.dirname(nfile)])
                 return self._json({"ok": True})
             except Exception as exc:  # noqa: BLE001
                 return self._json({"ok": False, "error": str(exc)})
@@ -1333,8 +1563,8 @@ class Api(BaseHTTPRequestHandler):
 
 
 def main():
-    os.makedirs("/home/touch/.tactos", exist_ok=True)
-    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    os.makedirs(path_in_home(".tactos"), exist_ok=True)
+    os.makedirs(download_dir(), exist_ok=True)
     srv = ThreadingHTTPServer(("127.0.0.1", 8765), Api)
     srv.serve_forever()
 

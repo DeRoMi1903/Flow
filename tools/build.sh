@@ -74,12 +74,20 @@ echo "=== [4/6] squashfs ==="
 # grub2-common was missing from the package list).
 for f in usr/bin/Xorg usr/bin/openbox opt/tactos/tools/server.py \
          opt/tactos/shell/web/index.html usr/local/bin/tactos-launch \
-         usr/local/bin/tactos-autologin usr/local/bin/tactos-session \
+         usr/local/bin/tactos-session usr/local/bin/tactos-greeter \
          usr/local/bin/tactos-install usr/sbin/grub-install usr/sbin/sgdisk \
          usr/bin/rsync usr/bin/sudo usr/bin/python3 usr/sbin/mkfs.vfat \
          usr/lib/xorg/Xorg.wrap usr/bin/startx; do
   if [ ! -e "$CHROOT/$f" ]; then
     echo "FATAL: в корневой системе отсутствует /$f — сборка прервана" >&2
+    exit 1
+  fi
+done
+
+# Экран входа: без страницы /login система останется без способа войти
+for f in opt/tactos/shell/web/login.html opt/tactos/tools/server.py; do
+  if [ ! -e "$CHROOT/$f" ]; then
+    echo "FATAL: в корневой системе отсутствует /$f — вход невозможен" >&2
     exit 1
   fi
 done

@@ -41,7 +41,7 @@ EXCLUDES = [
     "/proc/*", "/sys/*", "/dev/*", "/run/*", "/tmp/*", "/var/tmp/*",
     "/live/*", "/lib/live/*", "/cdrom/*", "/media/*", "/mnt/*",
     "/etc/mtab", "/etc/fstab", "/swapfile",
-    "/home/touch/.cache/*", "/lost+found",
+    "/home/*/.cache/*", "/lost+found",
     # Критично: /mnt/* не исключает сам каталог /mnt/tactos, и rsync начинал
     # копировать образ в точку назначения внутри себя же — обрыв на ~58 %
     # с «Broken pipe». Исключаем точку монтирования целиком и все
@@ -435,22 +435,30 @@ menuentry "TactOS — диагностика (без заставки)" {
 def mark_installed(esp, account):
     """Turn the live system into a normal installed one."""
     log("Настройка установленной системы…", pct=92, step=7)
-    user = account.get("user") or "touch"
+    user = account.get("user") or ""
     password = account.get("password") or ""
     host = account.get("hostname") or "tactos"
     lang = account.get("lang") or "ru"
     keymap = account.get("keymap") or "us"
 
     # ---- account
-    # The image normally ships a ready "touch" account, but never assume it:
-    # if it is missing we create the account the wizard asked for.
+    # Образ больше не содержит заранее созданной учётной записи: имя выбирает
+    # человек. Здесь оно приходит из установщика и создаётся ровно одно —
+    # то, что написано в форме. Если имя не передано, ставим осмысленный
+    # запасной вариант, но никогда не «touch»: это имя было зашитым
+    # по умолчанию и именно из-за него система входила не под тем, кем надо.
+    if not user:
+        user = "user"
+    if not re.match(r"^[a-z][a-z0-9_-]{1,31}$", user):
+        fail("Недопустимое имя пользователя: %s" % user)
+
     def _exists(name):
         # Ask the installed system, not the filesystem: a leftover /home/<name>
         # directory proves nothing about /etc/passwd. run() never raises, so a
         # missing chroot just counts as "does not exist".
         return run_root(["chroot", "/mnt/tactos", "id", name]).returncode == 0
 
-    if not _exists("touch"):
+    if not _exists(user):
         # -G would abort the whole useradd when one group is missing (netdev is
         # not present on every image), so create the account plainly and add the
         # groups one by one below.
@@ -458,18 +466,11 @@ def mark_installed(esp, account):
                       "-c", "TactOS user", user])
         if p.returncode != 0:
             fail("Не удалось создать пользователя %s: %s" % (user, p.stderr))
-    elif user != "touch":
-        old_home = "/mnt/tactos/home/touch"
-        new_home = "/mnt/tactos/home/" + user
-        if os.path.isdir(old_home) and not os.path.exists(new_home):
-            run_root(["mv", old_home, new_home])
-        run_root(["mkdir", "-p", new_home])
-        p = run_root(["chroot", "/mnt/tactos", "usermod", "-l", user, "-d", new_home,
-                      "-m", "touch"])
-        if p.returncode != 0:
-            fail("Не удалось переименовать пользователя в %s: %s"
-                 % (user, p.stderr))
-        run_root(["chroot", "/mnt/tactos", "groupmod", "-n", user, "touch"])
+        # стартовые каталоги, чтобы Проводник сразу открывался куда надо
+        home = "/mnt/tactos/home/" + user
+        for sub in ("Desktop", "Documents", "Downloads", "Pictures", ".tactos"):
+            run_root(["mkdir", "-p", os.path.join(home, sub)])
+        run_root(["chown", "-R", "%s:%s" % (user, user), home])
 
     # make sure the chosen account can use sudo and the desktop device groups;
     # create a group first when the image does not have it.
@@ -481,12 +482,18 @@ def mark_installed(esp, account):
     # ---- password (empty means passwordless login, handy on touch panels)
     if password:
         p = run_root(["chroot", "/mnt/tactos", "chpasswd"],
-                input="%s:%s\nroot:%s\n" % (user, password, password))
+                     input="%s:%s\nroot:%s\n" % (user, password, password))
         if p.returncode != 0:
             log("Предупреждение: пароль не установлен")
     else:
         run_root(["chroot", "/mnt/tactos", "passwd", "-d", user])
         run_root(["chroot", "/mnt/tactos", "passwd", "-d", "root"])
+
+    # ---- вход в установленной системе
+    # Экран входа TactOS включается сам, как только появился этот файл:
+    # /etc/tactos-installed читает tactos-session и не поднимает greeter
+    # в live-режиме. Дополнительно снимаем возможный отладочный флаг.
+    run_root(["rm", "-f", "/mnt/tactos/etc/tactos-skip-greeter"])
 
     # ---- hostname
     write_root("/mnt/tactos/etc/hostname", host + "\n")
@@ -588,7 +595,7 @@ def main():
         return default
 
     ACCOUNT = {
-        "user": opt("--user", "touch"),
+        "user": opt("--user", ""),
         "password": opt("--password", ""),
         "hostname": opt("--hostname", "tactos") or "tactos",
         "lang": opt("--lang", "ru"),

@@ -470,7 +470,8 @@ def main():
     # The installer owns the screen: pure black behind it, no desktop showing
     # through. Detected from the kernel cmdline by tactos-session.
     installer_mode = os.environ.get("TACTOS_INSTALLER") == "1"
-    if installer_mode:
+    greeter_mode = os.environ.get("TACTOS_GREETER") == "1"
+    if installer_mode or greeter_mode:
         view.set_background_color(Gdk.RGBA(red=0.0, green=0.0, blue=0.0, alpha=1))
     else:
         view.set_background_color(Gdk.RGBA(red=0.027, green=0.043, blue=0.078, alpha=1))
@@ -541,7 +542,11 @@ def main():
     view.connect("load-changed", selftest)
 
     def on_delete(*_a):
-        return True  # never close the shell window (works for the installer too)
+        # The greeter window is a step in the boot, not the desktop: once the
+        # login landed, the window closes itself and the session takes over.
+        if greeter_mode:
+            return False
+        return True  # never close the desktop window (works for the installer too)
 
     win.connect("delete-event", on_delete)
     win.add(view)
@@ -552,6 +557,17 @@ def main():
         win.set_default_size(1280, 800)
     win.show_all()
     win.fullscreen()
+
+    if greeter_mode:
+        # The backend writes /run/tactos/session-user once the password checks
+        # out. Watching the file keeps the greeter out of the login decision:
+        # it only reports "done", the backend does the verifying.
+        def watch_login():
+            if os.path.exists("/run/tactos/session-user"):
+                Gtk.main_quit()
+                return False
+            return True
+        GLib.timeout_add(400, watch_login)
 
     start = os.environ.get("TACTOS_URL", "/install" if installer_mode else "/")
 

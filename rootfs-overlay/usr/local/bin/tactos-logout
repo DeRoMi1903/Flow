@@ -1,11 +1,22 @@
 #!/bin/bash
+# TactOS: имя учётной записи не зашито в образ — его выбирают при входе.
+# /run/tactos/session-user пишет бэкенд после успешного входа.
+WHO="${TACTOS_USER:-}"
+if [ -z "$WHO" ] && [ -r /run/tactos/session-user ]; then
+    WHO="$(cat /run/tactos/session-user)"
+fi
+if [ -z "$WHO" ] || ! getent passwd "$WHO" >/dev/null 2>&1; then
+    WHO="$(id -un)"
+fi
+WHOME="$(getent passwd "$WHO" | cut -d: -f6)"
+
 touch /tmp/tactos-session-end
 chmod 666 /tmp/tactos-session-end
-pkill -u touch -f "engine.py" 2>/dev/null
+pkill -u ""$WHO"" -f "engine.py" 2>/dev/null
 sleep 0.4
-pkill -u touch -x openbox 2>/dev/null
-pkill -u touch -x pipewire 2>/dev/null
-pkill -u touch -x wireplumber 2>/dev/null
-pkill -u touch -x Xorg 2>/dev/null
-pkill -u touch -x X 2>/dev/null
+pkill -u ""$WHO"" -x openbox 2>/dev/null
+pkill -u ""$WHO"" -x pipewire 2>/dev/null
+pkill -u ""$WHO"" -x wireplumber 2>/dev/null
+pkill -u ""$WHO"" -x Xorg 2>/dev/null
+pkill -u ""$WHO"" -x X 2>/dev/null
 exit 0

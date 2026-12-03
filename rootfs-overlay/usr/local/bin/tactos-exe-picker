@@ -1,9 +1,20 @@
 #!/bin/bash
 # Simple touch-friendly picker of Windows installers in home dirs
+# TactOS: имя учётной записи не зашито в образ — его выбирают при входе.
+# /run/tactos/session-user пишет бэкенд после успешного входа.
+WHO="${TACTOS_USER:-}"
+if [ -z "$WHO" ] && [ -r /run/tactos/session-user ]; then
+    WHO="$(cat /run/tactos/session-user)"
+fi
+if [ -z "$WHO" ] || ! getent passwd "$WHO" >/dev/null 2>&1; then
+    WHO="$(id -un)"
+fi
+WHOME="$(getent passwd "$WHO" | cut -d: -f6)"
+
 export DISPLAY=${DISPLAY:-:0}
-mapfile -t files < <(find /home/touch /media /mnt -maxdepth 4 \( -iname '*.exe' -o -iname '*.msi' \) -not -path '*/.wine/*' 2>/dev/null | head -40)
+mapfile -t files < <(find "$WHOME" /media /mnt -maxdepth 4 \( -iname '*.exe' -o -iname '*.msi' \) -not -path '*/.wine/*' 2>/dev/null | head -40)
 if [ ${#files[@]} -eq 0 ]; then
-    kdialog --title "TactOS" --msgbox "Установщики .exe/.msi не найдены.\nСкопируйте файл в /home/touch/Downloads и повторите." 2>/dev/null || \
+    kdialog --title "TactOS" --msgbox "Установщики .exe/.msi не найдены.\nСкопируйте файл в Downloads и повторите." 2>/dev/null || \
     xmessage "Установщики не найдены. Скопируйте .exe в ~/Downloads" 2>/dev/null || true
     exit 0
 fi
@@ -11,4 +22,4 @@ args=()
 i=0
 for f in "${files[@]}"; do args+=("$f" "$f"); done
 sel=$(kdialog --title "TactOS — установка программы" --menu "Выберите установщик:" "${args[@]}" 2>/dev/null) || exit 0
-[ -n "$sel" ] && runuser -u touch -- env HOME=/home/touch WINEPREFIX=/home/touch/.wine wine "$sel" &
+[ -n "$sel" ] && runuser -u "$WHO" -- env HOME="$WHOME" WINEPREFIX="$WHOME/.wine" wine "$sel" &

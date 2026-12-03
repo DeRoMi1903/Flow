@@ -13,7 +13,7 @@ export DISPLAY=:0
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Keep a trace of the session: when the shell fails to appear this file says why.
 exec > >(tee -a /tmp/tactos-session.log) 2>&1
-export XDG_RUNTIME_DIR=/run/user/$(id -u)
+export XDG_RUNTIME_DIR=/run/user/$(id -u)   # 0 для root, uid пользователя после входа
 [ -d "$XDG_RUNTIME_DIR" ] || { mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"; }
 
 # keyboard layouts: English + Russian, toggle with Win+Space
@@ -63,25 +63,55 @@ fi
 # window manager for Wine / app windows
 command -v openbox >/dev/null && openbox --config-file /etc/xdg/openbox/rc.xml >/dev/null 2>&1 &
 
+# ---- экран входа -----------------------------------------------------------
+# Поднимается ДО сеанса: пока человек не вошёл, рабочего стола нет.
+# В установленной системе это обязательный шаг; на live-загрузке экран входа
+# не нужен — там сразу предлагается установка.
+#
+# После успешного входа сеанс перезапускается уже от имени вошедшего
+# (setpriv), поэтому dbus, звук, openbox и движок принадлежат ему же.
+# Если экран входа не поднялся, система всё равно грузится — но тогда
+# сеанс остаётся root, и это видно в журнале.
+if [ -e /etc/tactos-installed ] && [ ! -e /etc/tactos-skip-greeter ] \
+   && [ -z "${TACTOS_SESSION_AS_USER:-}" ]; then
+    if /usr/local/bin/tactos-greeter; then
+        WHO="$(cat /run/tactos/session-user 2>/dev/null || true)"
+        if [ -n "$WHO" ] && getent passwd "$WHO" >/dev/null 2>&1; then
+            export TACTOS_SESSION_AS_USER=1
+            export TACTOS_USER="$WHO"
+            exec setpriv --reuid="$WHO" --regid="$(id -g "$WHO")" \
+                 --init-groups /usr/local/bin/tactos-session
+        fi
+    fi
+    echo "TactOS: вход не выполнен, сеанс продолжен от root" >> /tmp/tactos-session.log
+fi
+
 # offer the installer on an ISO boot (no-op on an installed system)
 ( sleep 6; /usr/local/bin/tactos-firstboot ) &
 
 rm -f /tmp/tactos-session-end
 # engine loop: restart UI if it ever crashes; exit to console on logout
-FIRST_FAIL=0
+FAILS=0
 while [ ! -f /tmp/tactos-session-end ]; do
+    STARTED=$(date +%s)
     PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 /opt/tactos/tools/engine.py >>/tmp/tactos-engine.log 2>&1
     # engine exited; if it were killed by logout, exit quietly
     [ -f /tmp/tactos-session-end ] && break
+    # проработал дольше 20 секунд — значит интерфейс был рабочим,
+    # и счётчик случайных падений надо обнулить
+    [ $(( $(date +%s) - STARTED )) -ge 20 ] && FAILS=0
     # something went wrong: after 3 immediate failures show a readable message
     # instead of leaving the user on a black screen
-    FIRST_FAIL=$((FIRST_FAIL+1))
-    if [ "$FIRST_FAIL" -ge 3 ]; then
+    FAILS=$((FAILS+1))
+    # Долгое восстановление: первые падения перезапускаются молча.
+    # Текст на экране — признак настоящей поломки, а не случайной гонки,
+    # поэтому он появляется только после 5 подряд неудачных запусков.
+    if [ "$FAILS" -ge 5 ]; then
         command -v xmessage >/dev/null && \
             xmessage -center -buttons "Перезапустить:0" -default "Перезапустить" \
-            "TactOS: интерфейс остановлен.\nЖурнал: /tmp/tactos-engine.log\nТапните «Перезапустить» или перезагрузите систему." \
-            && FIRST_FAIL=0
+            "TactOS: интерфейс остановился.\nЖурнал: /tmp/tactos-engine.log\nТапните «Перезапустить» или перезагрузите систему." \
+            && FAILS=0
     fi
-    sleep 2
+    sleep 3
 done
 exit 0
