@@ -467,11 +467,21 @@ def mark_installed(esp, account):
         run_root(["chmod", "755", "/mnt/tactos/usr/local/bin/tactos-firstboot"])
     # touch the marker read by the shell at boot
     write_root("/mnt/tactos/etc/tactos-installed", "installed=1\n")
-    # autologin is nice for a touch device but must exist on the disk copy
+    # Автовход на диск переносим тот же, что в образе.
+    # Раньше здесь заново прописывался `agetty --autologin`, а он идёт через
+    # login(1) и PAM — то есть установленная система возвращалась к той самой
+    # ошибке «Authentication failure», от которой мы ушли в live-режиме.
     run_root(["mkdir", "-p", "/mnt/tactos/etc/systemd/system/getty@tty1.service.d"])
-    write_root("/mnt/tactos/etc/systemd/system/getty@tty1.service.d/autologin.conf",
-               "[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s "
-               "--noclear %%I $TERM\n" % user)
+    if os.path.exists("/mnt/tactos/usr/local/bin/tactos-autologin"):
+        run_root(["chmod", "755", "/mnt/tactos/usr/local/bin/tactos-autologin"])
+        write_root("/mnt/tactos/etc/systemd/system/getty@tty1.service.d/autologin.conf",
+                   "[Service]\nExecStart=\n"
+                   "ExecStart=-/usr/local/bin/tactos-autologin %s %%I\n" % user)
+    else:
+        # страховка: если обёртки почему-то нет, оставляем рабочий штатный вход
+        write_root("/mnt/tactos/etc/systemd/system/getty@tty1.service.d/autologin.conf",
+                   "[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin %s "
+                   "--noclear %%I $TERM\n" % user)
     # enable the graphic target so the shell starts at boot
     run_root(["chroot", "/mnt/tactos", "systemctl", "set-default", "graphical.target"])
     # the GUI has no unit of its own: getty autologin -> .bash_profile -> startx
