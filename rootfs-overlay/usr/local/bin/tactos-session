@@ -7,7 +7,7 @@ if [ -z "${TACTOS_LOGGED:-}" ]; then
     export TACTOS_LOGGED=1
     exec > >(tee -a /tmp/tactos-session.log) 2>&1
 fi
-echo "── сеанс $(date '+%Y-%m-%d %H:%M:%S') ──"
+echo "=== сеанс $(date '+%Y-%m-%d %H:%M:%S') ==="
 
 export DISPLAY=:0
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

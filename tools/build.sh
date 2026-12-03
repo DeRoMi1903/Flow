@@ -235,6 +235,22 @@ cp "$1" "$ISODIR/live/initrd.img"
 
 mkdir -p "$ISODIR/boot/grub" "$ISODIR/boot/isolinux" "$ISODIR/EFI/boot"
 cp "$PROJECT_DIR/config/boot/grub.cfg"       "$ISODIR/boot/grub/grub.cfg"
+
+# Кириллица в меню GRUB. gfxterm рисует шрифтом .pf2, и стандартный
+# unicode.pf2 из grub-common кириллицу содержит — но только если файл
+# действительно положен рядом с конфигом. Без него русские пункты меню
+# превращаются в ромбики, хотя сам GRUB UTF-8 понимает.
+GRUB_FONT=""
+for f in /usr/share/grub/unicode.pf2 /usr/share/grub2/unicode.pf2 \
+         /boot/grub/fonts/unicode.pf2 "$CHROOT"/usr/share/grub/unicode.pf2; do
+  if [ -f "$f" ]; then GRUB_FONT="$f"; break; fi
+done
+if [ -n "$GRUB_FONT" ]; then
+  cp "$GRUB_FONT" "$ISODIR/boot/grub/unicode.pf2"
+  echo "  шрифт GRUB с кириллицей: $GRUB_FONT"
+else
+  echo "  WARN: unicode.pf2 не найден — меню GRUB может показать кириллицу некорректно" >&2
+fi
 cp "$PROJECT_DIR/config/boot/isolinux.cfg"   "$ISODIR/boot/isolinux/isolinux.cfg"
 cp "$PROJECT_DIR/config/persistence.conf"    "$ISODIR/persistence.conf"
 

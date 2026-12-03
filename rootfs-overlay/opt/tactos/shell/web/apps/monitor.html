@@ -116,11 +116,22 @@ const cx = canvas.getContext('2d');
 function fit(){
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const r = canvas.getBoundingClientRect();
-  canvas.width = Math.round(r.width * dpr);
-  canvas.height = Math.round(r.height * dpr);
+  // Кадр может быть ещё не разложен: iframe грузится, пока родительское окно
+  // скрыто, и getBoundingClientRect отдаёт нули. С нулевым размером canvas
+  // не рисует вообще — график оставался пустым навсегда. Fallback по клиенту.
+  const w = Math.round(r.width) || canvas.clientWidth || 800;
+  const h = Math.round(r.height) || canvas.clientHeight || 96;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
   cx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 window.addEventListener('resize', fit);
+
+// Пока окно скрыто, размеры нулевые; как только оно показано — пересчитываем
+// и сразу перерисовываем накопленную историю.
+if (window.ResizeObserver) {
+  new ResizeObserver(() => { fit(); drawGraph(); }).observe(canvas);
+}
 
 function drawGraph(){
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -134,7 +145,14 @@ function drawGraph(){
     cx.beginPath(); cx.moveTo(0, y); cx.lineTo(w, y); cx.stroke();
   }
 
-  if (cpuHistory.length < 2) return;
+  // Сетка уже нарисована; пока точек мало — подсказываем, что идёт сбор.
+  if (cpuHistory.length < 2){
+    cx.fillStyle = 'rgba(148,163,184,.55)';
+    cx.font = '12px system-ui, sans-serif';
+    cx.textAlign = 'center';
+    cx.fillText('сбор данных…', w / 2, h / 2 + 4);
+    return;
+  }
   const step = w / (MAXPTS - 1);
 
   // заливка

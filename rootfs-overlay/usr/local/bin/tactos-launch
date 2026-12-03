@@ -54,6 +54,6 @@ if ! startx /usr/local/bin/tactos-session -- :0 vt1 -keeptty -nolisten tcp; then
     # не должен выглядеть как отчёт об аварии.
     echo
     echo "  TactOS: графика не поднялась, повтор — tactos-launch"
-    echo "  журналы: /var/log/Xorg.0.log · /tmp/tactos-session.log"
+    echo "  журналы: /var/log/Xorg.0.log  /tmp/tactos-session.log"
     echo
 fi

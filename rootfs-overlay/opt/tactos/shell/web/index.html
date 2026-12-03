@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>TactOS 11</title>
+<title>TactOS</title>
 <style>
 @font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
 @font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-Bold.ttf") format("truetype");font-weight:700;font-display:swap}
 /* =============================================================
-   TactOS 11 — Windows 11 style touch shell (light + dark themes)
+   TactOS — оболочка (светлая и тёмная темы)
    ============================================================= */
 :root{
   --font:"Open Sans Tact","Segoe UI Variable","Segoe UI","Noto Sans","DejaVu Sans",sans-serif;
@@ -432,7 +432,10 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
 
 /* small screens (7" touch panels) */
 @media (max-width:820px){
-  #start{width:92vw; padding:24px 20px 18px}
+  #start{width:92vw; padding:24px 20px 18px;
+    /* Меню высокое: на 800x480 закреплённая сетка в четыре колонки уходила
+       под панель задач, и нижний ряд приложений был недоступен. */
+    max-height:calc(100vh - var(--tb-h) - 16px)}
   .pinned{grid-template-columns:repeat(4,1fr)}
   .tb-app{width:42px}
   .tb-tray{padding:0 6px}
@@ -440,6 +443,23 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   .appx-grid{grid-template-columns:1fr}
   .win{left:2vw !important; top:2vh !important; width:96vw !important; height:92vh !important}
   #qs,#notif{width:86vw}
+}
+
+/* Совсем маленькие экраны: уведомления перекрывали половину меню Пуска.
+   Уводим их вниз и ограничиваем высоту, чтобы они не спорили с интерфейсом. */
+@media (max-height:560px){
+  /* На 800x480 уведомление 380px шириной накрывало половину меню Пуска,
+     включая кнопки приложений. Сужаем и прижимаем вправо, чтобы оставался
+     доступ к интерфейсу. */
+  #toasts{right:8px; bottom:calc(var(--tb-h) + 6px); max-height:40vh; overflow:hidden}
+  .toast{min-width:0; max-width:250px; padding:9px 11px; gap:8px}
+  .toast b{font-size:12.5px}
+  .toast span{font-size:11.5px; line-height:1.45}
+  .toast svg{width:16px; height:16px}
+  #start{max-height:calc(100vh - var(--tb-h) - 10px); padding-top:18px}
+  .start-head{margin:16px 2px 8px}
+  .pin{min-height:64px}
+  .pin span{font-size:11px}
 }
 </style>
 </head>
@@ -487,7 +507,7 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   <div class="rec" id="rec"></div>
   <div class="start-footer">
     <button class="user-chip" id="user-chip">
-      <div class="avatar">T</div><span>touch</span>
+      <div class="avatar" id="chip-av">?</div><span id="chip-nm">Гость</span>
     </button>
     <div class="power-row">
       <button id="btn-restart" title="Перезагрузка">
@@ -815,7 +835,7 @@ window.onerror = function(msg, src, line, col){
   try{ fetch('/api/clientlog', {method:'POST', body: JSON.stringify({err: msg, line: line, col: col})}); }catch(e){}
 };
 /* =============================================================
-   TactOS 11 — shell logic
+   TactOS — логика оболочки
    ============================================================= */
 "use strict";
 
@@ -1121,7 +1141,17 @@ function toast(title, body, err){
   const t = el('div','toast'+(err?' err':''));
   t.innerHTML = svg(err?'info':'info',20) + `<div><b>${title}</b><span>${body||''}</span></div>`;
   box.appendChild(t);
-  setTimeout(()=>{ t.style.opacity='0'; t.style.transition='opacity .25s'; setTimeout(()=>t.remove(),260); }, 3600);
+  // Приветственные уведомления раньше держались 3,6 с и висели поверх окна
+  // приложения — например, закрывали нижнюю половину калькулятора. Теперь
+  // они уходят быстрее, а наведение мышью (или касание) оставляет их на
+  // экране, чтобы успеть прочитать.
+  let gone = false;
+  const hide = ()=>{ if (gone) return; gone = true;
+    t.style.opacity='0'; t.style.transition='opacity .25s'; setTimeout(()=>t.remove(),260); };
+  const timer = setTimeout(hide, 2600);
+  t.addEventListener('pointerenter', ()=>clearTimeout(timer));
+  t.addEventListener('pointerleave', ()=>{ if(!gone) setTimeout(hide, 900); });
+  t.addEventListener('click', hide);
 }
 function setSliderPercent(inp){ inp.style.setProperty('--p', Math.round((inp.value-inp.min)/(inp.max-inp.min)*100)+'%'); }
 async function api(path, body, method){
@@ -1251,9 +1281,14 @@ document.addEventListener('pointerdown', e=>{
 
 /* ---------- start menu ---------- */
 const PINNED = ['files','edge','games','snip','monitor','weather','install','settings','term','calc','notes','update','mail','store','image'];
-function renderStart(){
+/* «Все приложения»: кнопка была на экране, но обработчика не существовало —
+   нажатие не делало ничего. Теперь она показывает полный список и обратно. */
+let allAppsMode = false;
+
+function renderStart(all){
+  const list = all ? Object.keys(APPS) : PINNED;
   const p = $('#pinned'); p.innerHTML='';
-  PINNED.forEach(k=>{
+  list.forEach(k=>{
     const a = APPS[k];
     const b = el('button','pin');
     b.dataset.app = k;
@@ -1261,10 +1296,20 @@ function renderStart(){
     b.addEventListener('click', ()=>{ closeFlies(); a.act(); });
     p.appendChild(b);
   });
+  const head = $('.start-head b');
+  if (head) head.textContent = all ? 'Все приложения' : 'Закреплено';
+  const ab = $('#all-apps');
+  if (ab) ab.dataset.mode = all ? 'all' : 'pinned';
+  if (ab) ab.innerHTML = all
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg> Назад'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg> Все приложения';
+
   const rec = $('#rec');
+  if (rec) rec.style.display = all ? 'none' : '';
+  if (!rec) return;
   rec.innerHTML='';
   [['Добро пожаловать в TactOS','Советы по работе с интерфейсом', null],
-   ['TactOS 11','Сенсорный режим включён', null],
+   ['TactOS','Сенсорный режим включён', null],
    ['Загрузки','Недавние файлы из папки «Загрузки»', ()=>{openWin('win-files'); expGo(H('Downloads'));}]
   ].forEach(([t,s,act])=>{
     const b = el('button','rec-item');
@@ -1292,6 +1337,12 @@ const SEARCH_ALIASES = {
   snip:'ножницы скриншот снимок screenshot snip',
   monitor:'монитор ресурсы процессор cpu память ram диск monitor', weather:'погода прогноз weather'
 };
+// «Все приложения» / «Назад» — переключение полно го списка
+$('#all-apps').addEventListener('click', ()=>{
+  allAppsMode = !allAppsMode;
+  renderStart(allAppsMode);
+});
+
 $('#start-q').addEventListener('input', e=>{
   const q = e.target.value.trim().toLowerCase();
   document.querySelectorAll('#pinned .pin').forEach(p=>{
@@ -1830,12 +1881,25 @@ $('#pm-console').addEventListener('click', ()=>doPower('logout'));
 
 /* ---------- launching system apps ---------- */
 async function sysLaunch(key){
-  toast(APPS[key] ? APPS[key].nm : key, 'Запуск…');
+  const name = APPS[key] ? APPS[key].nm : key;
   const r = await api('/api/launch',{key});
-  if (!r.ok && r.error) toast('Ошибка запуска', r.error, true);
-  if (key==='terminal'){ markRunning('term', true); }
+  if (r && r.ok){
+    // Успех не озвучиваем отдельным уведомлением: окно и так открылось.
+    // Раньше тост «Запуск…» висел 3,6 с уже поверх работающего приложения.
+    if (key === 'terminal') markRunning('term', true);
+  } else {
+    const why = (r && r.error) || 'программа не запустилась';
+    toast(name + ' не запустился',
+      /not found|not available|отсут|нет/i.test(why)
+        ? 'Этой программы нет в системе. Подробности — в Параметрах, раздел «О системе».'
+        : why, true);
+  }
 }
-$('#user-chip').addEventListener('click', ()=>toast('Учётная запись','Пользователь: touch · администратор'));
+$('#user-chip').addEventListener('click', async ()=>{
+  const d = await api('/api/info');
+  const nm = (d && d.user) || 'гость';
+  toast('Учётная запись', 'Пользователь: ' + nm + ' · администратор');
+});
 
 /* ---------- status polling ---------- */
 async function pollStatus(){
@@ -1870,8 +1934,23 @@ async function resolveHome(){
   }catch(e){ /* backend not up yet: the fallback path keeps the UI usable */ }
 }
 
+async function fillUserChip(){
+  // Имя в чипе Пуска. Раньше здесь стоял зашитый «touch» — имя пользователя,
+  // которого в системе нет вообще. Теперь берём того, кто вошёл.
+  try{
+    const d = await api('/api/info');
+    const nm = (d && d.user) || '';
+    const av = $('#chip-av'), tx = $('#chip-nm');
+    if (nm && av && tx){
+      av.textContent = nm.charAt(0).toUpperCase();
+      tx.textContent = nm;
+    }
+  }catch(e){ /* сервер ещё поднимается — оставляем «Гость» */ }
+}
+
 async function firstBoot(){
   await resolveHome();
+  fillUserChip();
   const r = await api('/api/installed');
   const installed = !!(r && r.installed);
 
@@ -1939,9 +2018,6 @@ const Palette = (() => {
       { nm: 'Переключить тему', tag: 'действие', icon: svg('sun', 18), run: () => toggleTheme(), keys: 'тема светлая тёмная theme' },
       { nm: LiveWall.isOn ? 'Обои: выключить живые' : 'Обои: включить живые',
         tag: 'действие', icon: svg('pic', 18), run: () => LiveWall.toggle(), keys: 'обои живой фон wallpaper live' },
-      { nm: 'Монитор системы', tag: 'приложение', icon: svg('update', 18), run: () => openMonitor(), keys: 'монитор ресурсы cpu ram диск' },
-      { nm: 'Экран-ножницы', tag: 'приложение', icon: svg('pic', 18), run: () => openSnip(), keys: 'ножницы скриншот screenshot снимок' },
-      { nm: 'Погода', tag: 'приложение', icon: svg('sun', 18), run: () => openWeather(), keys: 'погода weather прогноз' },
       { nm: 'Заблокировать экран', tag: 'действие', icon: svg('lock', 18), run: () => lockNow(), keys: 'блокировка lock экран' },
       { nm: 'Снимок экрана', tag: 'действие', icon: svg('pic', 18), run: () => api('/api/screenshot', {}), keys: 'скриншот screenshot снимок' },
       { nm: 'Открыть терминал', tag: 'приложение', icon: svgTerm(18), run: () => sysLaunch('terminal'), keys: 'терминал console shell' }

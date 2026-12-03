@@ -156,7 +156,7 @@ button.ghost{background:transparent}
 
 <div class="bar">
   <div class="logo"></div>
-  <h1>Установка TactOS 1.0</h1>
+  <h1>Установка TactOS 2.0-beta</h1>
   <span class="sub" id="ver">Debian 13 · live</span>
 </div>
 
@@ -167,7 +167,7 @@ button.ghost{background:transparent}
   <!-- 1. language -->
   <section class="pane on" data-pane="lang">
     <h2>Выберите язык</h2>
-    <p class="lead">Язык интерфейса установщика и установленной системы.</p>
+    <p class="lead">Язык установщика и установленной системы.</p>
     <div class="grid" id="lang-grid"></div>
   </section>
 
@@ -273,15 +273,135 @@ const STEPS = [
   {id:'confirm', label:'Подтверждение'}
 ];
 
+/* Раньше здесь было восемь языков, и выбор любого менял только галочку —
+   интерфейс оставался русским. Честнее показать то, что действительно
+   работает: эти два языка переведены полностью. Остальные появятся, когда
+   будет перевод, а не флаг ради флага. */
+
+/* ---------------------------------------------------------------
+   Перевод интерфейса установщика.
+
+   Раньше флаг языка менял только галочку: текст оставался русским при
+   любом выборе. Теперь есть словарь, и он применяется к разметке,
+   заголовкам шагов, кнопкам, подсказкам и сообщениям об ошибках.
+   --------------------------------------------------------------- */
+const STR = {
+  ru: {
+    title:'Установка TactOS',
+    lang_h:'Выберите язык', lang_lead:'Язык установщика и установленной системы.',
+    kbd_h:'Раскладка клавиатуры', kbd_lead:'Основная раскладка. Переключение между языками — Win+Space.',
+    lic_h:'Лицензионное соглашение', lic_lead:'Прочитайте условия. Для продолжения примите соглашение.',
+    lic_accept:'Я принимаю условия лицензионного соглашения',
+    user_h:'Учётная запись',
+    user_lead:'Основной пользователь системы. Пароль можно не задавать — тогда вход будет без пароля (удобно для сенсорных панелей).',
+    user_name:'Имя пользователя', user_name_ph:'например, alex',
+    user_name_hint:'Только латиница, цифры и «_», от 2 до 32 символов.',
+    user_name_err:'Недопустимое имя пользователя.',
+    user_pass:'Пароль', user_pass_opt:'(необязательно)',
+    user_pass_hint:'Минимум 4 символа, если задаёте. Пустое поле — вход без пароля.',
+    user_pass2:'Повторите пароль', user_pass2_err:'Пароли не совпадают.',
+    user_host:'Имя компьютера',
+    disk_h:'Выберите диска'.replace('диска','диск'),
+    disk_lead:'Система будет установлена на выбранный диск целиком. Все данные на нём будут уничтожены.',
+    conf_h:'Всё готово к установке',
+    conf_lead:'Проверьте параметры. После нажатия «Установить» изменить их будет нельзя.',
+    conf_warn_b:'Диск будет полностью очищен.',
+    conf_warn:'Разметка, файлы и загрузчик на нём будут перезаписаны. Убедитесь, что выбрали правильный диск и что нужные данные сохранены в другом месте.',
+    back:'Назад', next:'Далее', install:'Установить',
+    searching:'Поиск дисков…',
+    done:'Установка завершена', aborted:'Установка прервана',
+    step_lang:'Язык', step_kbd:'Раскладка', step_license:'Лицензия',
+    step_user:'Пользователь', step_disk:'Диск', step_confirm:'Подтверждение'
+  },
+  en: {
+    title:'Install TactOS',
+    lang_h:'Choose your language', lang_lead:'Language of the installer and of the installed system.',
+    kbd_h:'Keyboard layout', kbd_lead:'Primary layout. Switch between languages with Win+Space.',
+    lic_h:'License agreement', lic_lead:'Please read the terms. Accept them to continue.',
+    lic_accept:'I accept the terms of the license agreement',
+    user_h:'User account',
+    user_lead:'The main user of this system. A password is optional — leave it blank to sign in without one (handy on touch panels).',
+    user_name:'Username', user_name_ph:'for example, alex',
+    user_name_hint:'Latin letters, digits and "_", 2 to 32 characters.',
+    user_name_err:'This username is not allowed.',
+    user_pass:'Password', user_pass_opt:'(optional)',
+    user_pass_hint:'At least 4 characters if you set one. Leave blank to sign in without a password.',
+    user_pass2:'Repeat password', user_pass2_err:'Passwords do not match.',
+    user_host:'Computer name',
+    disk_h:'Choose a disk',
+    disk_lead:'The system will be installed onto the whole selected disk. Everything on it will be erased.',
+    conf_h:'Ready to install',
+    conf_lead:'Check the settings. Once you press "Install" they cannot be changed.',
+    conf_warn_b:'The disk will be completely erased.',
+    conf_warn:'Partitions, files and the boot loader on it will be overwritten. Make sure you picked the right disk and that anything important is saved elsewhere.',
+    back:'Back', next:'Next', install:'Install',
+    searching:'Looking for disks…',
+    done:'Installation complete', aborted:'Installation aborted',
+    step_lang:'Language', step_kbd:'Keyboard', step_license:'License',
+    step_user:'User', step_disk:'Disk', step_confirm:'Confirm'
+  }
+};
+function T(k){ return (STR[S.lang] || STR.ru)[k] || (STR.ru[k] || k); }
+
+/* Применяет словарь к статической разметке. Вызывается при смене языка. */
+function applyLang(){
+  document.documentElement.lang = S.lang;
+  document.title = T('title');
+  const h1 = document.querySelector('h1');
+  if (h1) h1.textContent = T('title');
+  const map = [
+    ['lang','h2','lang_h'], ['lang','.lead','lang_lead'],
+    ['kbd','h2','kbd_h'], ['kbd','.lead','kbd_lead'],
+    ['license','h2','lic_h'], ['license','.lead','lic_lead'],
+    ['license','.accept span','lic_accept'],
+    ['user','h2','user_h'], ['user','.lead','user_lead'],
+    ['disk','h2','disk_h'], ['disk','.lead','disk_lead'],
+    ['confirm','h2','conf_h'], ['confirm','.lead','conf_lead'],
+    ['confirm','.warn b','conf_warn_b'],
+  ];
+  map.forEach(([pane, sel, key])=>{
+    const el2 = document.querySelector(`[data-pane="${pane}"] ${sel}`);
+    if (el2) el2.textContent = T(key);
+  });
+  // предупреждение на подтверждении: текст после <b>
+  const warn = document.querySelector('[data-pane="confirm"] .warn');
+  if (warn) warn.innerHTML = '<b>'+T('conf_warn_b')+'</b> '+T('conf_warn');
+
+  // подписи полей на шаге учётной записи
+  const setTxt = (sel, txt)=>{ const e = document.querySelector(sel); if (e) e.textContent = txt; };
+  setTxt('label[for="user-name"]', T('user_name'));
+  setTxt('label[for="user-pass"]', T('user_pass') + ' ');
+  const opt = document.querySelector('label[for="user-pass"] span');
+  if (opt) opt.textContent = T('user_pass_opt');
+  setTxt('label[for="user-pass2"]', T('user_pass2'));
+  setTxt('label[for="user-host"]', T('user_host'));
+  const ph = document.getElementById('user-name'); if (ph) ph.placeholder = T('user_name_ph');
+  const hints = document.querySelectorAll('[data-pane="user"] .hint');
+  if (hints[0]) hints[0].textContent = T('user_name_hint');
+  if (hints[1]) hints[1].textContent = T('user_pass_hint');
+  const errs = document.querySelectorAll('[data-pane="user"] .errmsg');
+  if (errs[0]) errs[0].textContent = T('user_name_err');
+  if (errs[1]) errs[1].textContent = T('user_pass2_err');
+
+  // кнопки и подписи шагов
+  const bb = document.getElementById('btn-back'); if (bb) bb.textContent = T('back');
+  const bn = document.getElementById('btn-next');
+  if (bn) bn.textContent = (bn.dataset.mode === 'install') ? T('install') : T('next');
+  if (typeof renderRail === 'function') renderRail();
+  const steps = ['lang','kbd','license','user','disk','confirm'];
+  document.querySelectorAll('.steps .step, .step').forEach(st=>{
+    const p2 = st.dataset.step || st.dataset.pane;
+    if (p2 && T('step_'+p2)) {
+      const n = st.querySelector('b, .n');
+      const label = st.querySelector('.t, span:last-child');
+      if (label && label !== n) label.textContent = T('step_'+p2);
+    }
+  });
+}
+
 const LANGS = [
-  {id:'ru', flag:'🇷🇺', name:'Русский',                 sub:'Russia'},
-  {id:'en', flag:'🇬🇧', name:'English',                 sub:'United Kingdom'},
-  {id:'de', flag:'🇩🇪', name:'Deutsch',                 sub:'Deutschland'},
-  {id:'fr', flag:'🇫🇷', name:'Français',                sub:'France'},
-  {id:'es', flag:'🇪🇸', name:'Español',                 sub:'España'},
-  {id:'zh', flag:'🇨🇳', name:'中文',                     sub:'中国'},
-  {id:'tr', flag:'🇹🇷', name:'Türkçe',                   sub:'Türkiye'},
-  {id:'uk', flag:'🇺🇦', name:'Українська',              sub:'Україна'}
+  {id:'ru', flag:'🇷🇺', name:'Русский',  sub:'Россия'},
+  {id:'en', flag:'🇬🇧', name:'English',  sub:'United Kingdom'}
 ];
 
 const KBDS = [
@@ -364,7 +484,7 @@ const S = {
 function renderRail(){
   document.getElementById('rail').innerHTML = STEPS.map((s,i)=>{
     const cls = i < S.step ? 'st done' : (i === S.step ? 'st active' : 'st');
-    return `<div class="${cls}"><span class="n">${i < S.step ? '✓' : i+1}</span>${s.label}</div>`;
+    return `<div class="${cls}"><span class="n">${i < S.step ? '✓' : i+1}</span>${T('step_'+s.id) || s.label}</div>`;
   }).join('');
 }
 
@@ -382,7 +502,7 @@ function renderLangs(){
        <span>${l.name}<small>${l.sub}</small></span>
      </button>`).join('');
   document.querySelectorAll('[data-lang]').forEach(b=>{
-    b.addEventListener('click', ()=>{ S.lang = b.dataset.lang; renderLangs(); updateButtons(); });
+    b.addEventListener('click', ()=>{ S.lang = b.dataset.lang; applyLang(); renderLangs(); });
   });
 }
 
@@ -619,6 +739,7 @@ renderLangs();
 renderKbds();
 renderRail();
 updateButtons();
+applyLang();   // здесь S уже определён, перевод применяется к разметке
 
 // version ribbon
 api('/api/version').then(v=>{

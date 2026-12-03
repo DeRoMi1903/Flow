@@ -145,7 +145,13 @@ $('#shot').addEventListener('click', async () => {
       method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'
     });
     const j = await r.json();
-    if (!j.ok || !j.path) throw new Error(j.error || 'не удалось');
+    if (!j.ok || !j.path){
+      // Сообщение сервера бывает техническим («import: unable to open X»).
+      // Важно не напугать, а объяснить, что делать дальше.
+      throw new Error(j.error && /x|display|импорт/i.test(j.error)
+        ? 'снимок не удался: графическая среда не отвечает'
+        : (j.error || 'не удалось сделать снимок'));
+    }
 
     // файл лежит на диске — читаем его через /api/read (base64, если сервер умеет)
     const img = new Image();
@@ -163,7 +169,11 @@ $('#shot').addEventListener('click', async () => {
     };
     img.src = '/api/shot?path=' + encodeURIComponent(j.path) + '&t=' + Date.now();
   }catch(e){
-    showToast('Ошибка снимка', String(e.message || e));
+    const msg = String(e.message || e);
+    showToast('Снимок не получился',
+      /графическая среда/.test(msg)
+        ? 'Нет доступа к экрану. Попробуйте ещё раз или сделайте снимок клавишей Print Screen.'
+        : msg);
   }finally{
     $('#shot').disabled = false;
   }

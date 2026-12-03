@@ -188,9 +188,24 @@ cat > /etc/default/console-setup <<'EOF'
 ACTIVE_CONSOLES="/dev/tty[1-6]"
 CHARMAP="UTF-8"
 CODESET="CyrSlav"
-FONTFACE="Terminus"
+# Terminus есть в двух версиях: латинской и с кириллицей. Без префикса
+# берётся латинская, и весь русский текст на консоли — /etc/issue при входе,
+# сообщения сеанса, строки выключения — превращается в ромбики с вопросами.
+# CyrSlav-Terminus содержит кириллицу, поэтому префикс обязателен.
+FONTFACE="CyrSlav-Terminus"
 FONTSIZE="16x32"
 EOF
+
+# console-setup переустанавливает шрифт при каждой загрузке. Проверяем, что
+# выбранный шрифт существует в системе: если его нет, console-setup молча
+# оставит дефолтный, и кириллица снова рассыплется.
+if [ ! -e /usr/share/consolefonts/CyrSlav-Terminus16.psf.gz ] && \
+   [ ! -e /usr/share/consolefonts/CyrSlav-Terminus16.psf ] && \
+   [ -d /usr/share/consolefonts ]; then
+    # шрифта может не быть только если console-setup-linux не встал;
+    # тогда пакет доустанавливаем — без него русской консоли не будет
+    apt_install console-setup-linux || echo "WARN: консольные шрифты недоступны" >&2
+fi
 
 # ---------------------------------------------------------------- fstab / boot
 cat > /etc/fstab <<'EOF'

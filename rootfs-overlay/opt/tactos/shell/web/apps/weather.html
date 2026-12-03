@@ -66,7 +66,7 @@
     <div class="fact"><div class="k">Осадки</div><div class="v" id="prec">—</div></div>
   </div>
 
-  <h3>Прогноз на 4 дня</h3>
+  <h3 id="fc-title">Прогноз</h3>
   <div class="days" id="days"></div>
 
   <div class="off" id="off" style="display:none">
@@ -119,6 +119,14 @@ async function load(){
     $('#wind').textContent = Math.round(cur.wind_speed_10m) + ' км/ч';
     $('#prec').textContent = cur.precipitation > 0 ? cur.precipitation + ' мм' : 'нет';
 
+    // «Прогноз на 4 дня» было захардкожено. Считаем по факту и склоняем.
+    const n = day.time.length;
+    const mod10 = n % 10, mod100 = n % 100;
+    const word = (mod10 === 1 && mod100 !== 11) ? 'день'
+               : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) ? 'дня'
+               : 'дней';
+    $('#fc-title').textContent = 'Прогноз на ' + n + ' ' + word;
+
     $('#days').innerHTML = day.time.map((d, i) => {
       const dt = new Date(d + 'T12:00:00');
       const [, ic] = wmo(day.weather_code[i]);
@@ -132,8 +140,27 @@ async function load(){
 
     $('#off').style.display = 'none';
   }catch(e){
+    // Раньше экран оставался синей плитой с надписью «Загрузка…» и пустыми
+    // прочерками: выглядело как зависание. Теперь показываем понятное
+    // состояние и кнопку повтора.
     $('#city').textContent = 'Погода';
-    $('#off').style.display = 'block';
+    $('#temp').innerHTML = '—<sup>°</sup>';
+    $('#desc').textContent = 'нет данных';
+    $('#icon').textContent = '☁';
+    ['#feels','#hum','#wind','#prec'].forEach(sel=>{ const e=$(sel); if(e) e.textContent='—'; });
+    $('#days').innerHTML = '';
+    const off = $('#off');
+    off.style.display = 'block';
+    off.innerHTML = '<b>Нет связи</b>Погода приходит из интернета, а сейчас его нет. ' +
+      'Остальные приложения TactOS работают и без сети.' +
+      '<div style="margin-top:12px"><button id="wretry" style="background:#3b82f6;border:0;color:#fff;' +
+      'border-radius:10px;padding:9px 16px;font-size:13.5px;font-weight:600;cursor:pointer">' +
+      'Повторить</button></div>';
+    $('#wretry').addEventListener('click', ()=>{
+      off.style.display='none';
+      $('#city').textContent = 'Загрузка…';
+      load();
+    });
   }
 }
 
