@@ -1,0 +1,50 @@
+#!/bin/bash
+# TactOS — braindead-safe auto-login.
+#
+# The stock chain (agetty --autologin -> login -f -> PAM) proved unreliable on
+# the live image: the console printed "Authentication failure" and never let the
+# user in. This wrapper does the job of login without touching PAM at all:
+#   * switch to the target tty, set ownership and permissions like login does
+#   * drop privileges to the target account
+#   * exec the shell with a clean environment and the right cwd
+#
+# Run as root from getty@tty1 (override below) or manually.
+set -u
+
+USER_NAME="${1:-touch}"
+TTY="${2:-tty1}"
+SHELL_BIN="$(getent passwd "$USER_NAME" | cut -d: -f7)"
+[ -n "$SHELL_BIN" ] || SHELL_BIN=/bin/bash
+HOME_DIR="$(getent passwd "$USER_NAME" | cut -d: -f6)"
+[ -n "$HOME_DIR" ] || HOME_DIR="/home/$USER_NAME"
+
+exec </dev/$TTY >/dev/$TTY 2>&1 || exit 1
+
+# Same housekeeping login performs: the tty belongs to the user who logs in.
+chown "$USER_NAME" /dev/$TTY 2>/dev/null
+chmod 0600 /dev/$TTY 2>/dev/null
+
+if [ ! -d "$HOME_DIR" ]; then
+    mkdir -p "$HOME_DIR"
+    chown "$USER_NAME":"$USER_NAME" "$HOME_DIR" 2>/dev/null
+fi
+
+# runtime dir for X / dbus / pipewire
+XDG=/run/user/$(id -u "$USER_NAME")
+mkdir -p "$XDG" 2>/dev/null
+chown "$USER_NAME" "$XDG" 2>/dev/null
+chmod 700 "$XDG" 2>/dev/null
+
+export HOME="$HOME_DIR"
+export USER="$USER_NAME"
+export LOGNAME="$USER_NAME"
+export SHELL="$SHELL_BIN"
+export TERM=linux
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export XDG_RUNTIME_DIR="$XDG"
+
+cd "$HOME_DIR" || cd /
+
+# become the user and hand over the console
+exec setpriv --reuid="$USER_NAME" --regid="$(getent passwd "$USER_NAME" | cut -d: -f4)" \
+     --init-groups "$SHELL_BIN" -l

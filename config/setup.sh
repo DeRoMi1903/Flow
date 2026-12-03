@@ -60,6 +60,7 @@ CORE_PKGS=(
   pipewire pipewire-pulse wireplumber pulseaudio-utils alsa-utils
   bluez cups
   xinit xauth xserver-xorg xserver-xorg-core xserver-xorg-input-libinput
+  xserver-xorg-legacy
   xserver-xorg-video-amdgpu xserver-xorg-video-intel xserver-xorg-video-nouveau
   xserver-xorg-video-vesa
   x11-xserver-utils x11-xkb-utils xkb-data
@@ -197,6 +198,14 @@ EOF
 chmod 755 /home/touch/.xinitrc /home/touch/.xsession
 chown touch:touch /home/touch/.xinitrc /home/touch/.xsession
 
+# Allow the unprivileged console user to start X. Without this Xorg refuses:
+# "Only console users are allowed to run the X server".
+mkdir -p /etc/X11
+cat > /etc/X11/Xwrapper.config <<'EOF'
+allowed_users=anybody
+needs_root_rights=auto
+EOF
+
 # touch input defaults
 mkdir -p /etc/X11/xorg.conf.d
 cat > /etc/X11/xorg.conf.d/30-tactos-touch.conf <<'EOF'
@@ -275,20 +284,25 @@ sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet"/' /et
 
 # autologin touch on VT1 (console -> startx -> touch shell)
 mkdir -p /etc/systemd/system/getty@tty1.service.d
+# Auto-login WITHOUT agetty/login.
+# The stock chain (agetty --autologin -> login -f -> PAM) printed
+# "Authentication failure" on the live image and never let the user in.
+# tactos-autologin does the same job (tty ownership, clean env, drop privileges,
+# exec the login shell) and cannot fail on PAM.
 cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'EOF'
 [Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin touch --noclear %I $TERM
 Type=idle
-EOF
-# на остальных VT — обычный логин пользователя touch без пароля (LIVE-система)
-mkdir -p /etc/systemd/system/getty@.service.d
-cat > /etc/systemd/system/getty@.service.d/tactos-nopasswd.conf <<'EOF'
-[Service]
 ExecStart=
-ExecStart=-/sbin/agetty --autologin touch --noclear %I $TERM
+ExecStart=-/usr/local/bin/tactos-autologin touch tty1
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
 EOF
-# live-config оставляет своего пользователя "user" — убираем его автологин
+# tty2 keeps the stock Debian getty as a rescue console: typing a password
+# works (only the -f auto-login path is broken), so the user can always get in.
+systemctl enable getty@tty2.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/getty@tty1.service.d/*user* 2>/dev/null || true
 for d in /run/live/rootfs/home/* ; do :; done 2>/dev/null || true
 
