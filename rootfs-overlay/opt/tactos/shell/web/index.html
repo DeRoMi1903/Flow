@@ -1349,6 +1349,9 @@ function refocusShell(){
   }
 }
 function openWin(id){
+  /* Открытие любого окна закрывает меню «Пуск» и вылетающие панели:
+     иначе они висят поверх приложения и перехватывают нажатия. */
+  if (typeof closeFlies === 'function') closeFlies();
   const w = document.getElementById(id);
   if (!w) return;
   if (id==='win-files' && !w.dataset.size){ sizeWin(w, 940, 620); }
