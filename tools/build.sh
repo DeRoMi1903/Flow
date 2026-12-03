@@ -1,9 +1,9 @@
 #!/bin/bash
 # ============================================================================
-# TactOS — ISO builder.
+# Flow — ISO builder.
 #
 # Usage (on any Debian/Ubuntu machine, root required):
-#     sudo ./build.sh            # full build -> ../TactOS-2.0-beta-amd64.iso
+#     sudo ./build.sh            # full build -> ../Flow-2.0-beta-amd64.iso
 #     sudo ./build.sh --deps     # install host dependencies first (Debian)
 #
 # Requirements: debootstrap, squashfs-tools, xorriso, isolinux, syslinux,
@@ -14,8 +14,8 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${OUT_DIR:-$PROJECT_DIR/out}"
 WORK_DIR="${WORK_DIR:-$PROJECT_DIR/work}"
-ISO_NAME="${ISO_NAME:-TactOS-2.0-beta-amd64.iso}"
-VOLUME_LABEL="TACTOS"
+ISO_NAME="${ISO_NAME:-Flow-2.0-beta-amd64.iso}"
+VOLUME_LABEL="FLOW"
 SUITE="trixie"                       # Debian 13
 MIRROR="https://deb.debian.org/debian"
 ARCH="amd64"
@@ -171,7 +171,7 @@ done
 [ "$_ok" = 1 ] || { echo "FATAL: live-boot/live-config не установлены" >&2; exit 1; }
 chroot "$CHROOT" apt-get clean
 
-# --- автовход TactOS, а не live-config ---------------------------------------
+# --- автовход Flow, а не live-config ---------------------------------------
 # live-config приносит systemd-генератор, который пишет в /run
 # getty@tty1.service.d/live-config_autologin.conf с «--autologin user» и
 # не смотрит live-config.nocomponents. Именно он показывал на экране
@@ -189,7 +189,7 @@ fi
 # войти под несуществующей учёткой — ровно та ошибка, от которой уходим.
 mkdir -p "$CHROOT/etc/live/config.conf.d"
 cat > "$CHROOT/etc/live/config.conf.d/tactos.conf" <<'LIVECONF'
-# TactOS: автовход не используется, имя пользователя задаётся при входе.
+# Flow: автовход не используется, имя пользователя задаётся при входе.
 LIVE_HOSTNAME="tactos"
 LIVECONF
 

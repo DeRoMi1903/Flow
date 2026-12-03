@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Установка TactOS</title>
+<title>Установка Flow</title>
 <style>
 @font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
@@ -126,6 +126,37 @@ p.lead{font-size:13.5px; color:#9a9aa4; margin:0 0 20px; max-width:720px; line-h
 .bar{height:6px; border-radius:3px; background:#1e1e24; overflow:hidden}
 .bar > div{height:100%; width:0%; background:#0078d4; transition:width .3s ease}
 .prog .pct{font-size:12px; color:#8a8a92; margin-top:8px}
+/* ---------- отдельный шаг установки: крупный и понятный прогресс ---------- */
+.progress-big{display:flex; align-items:center; gap:44px; margin-top:26px}
+.ring{position:relative; width:150px; height:150px; flex:none}
+.ring svg{width:150px; height:150px; transform:rotate(-90deg)}
+.ring circle{fill:none; stroke-width:8; stroke-linecap:round}
+.ring .track{stroke:#1c1c22}
+.ring .fill{stroke:#22d3ee; transition:stroke-dashoffset .5s ease}
+.ring-pct{position:absolute; inset:0; display:flex; align-items:center;
+  justify-content:center; font-size:34px; font-weight:700; color:#f2f2f4;
+  font-variant-numeric:tabular-nums}
+.ring-pct span{font-size:16px; font-weight:500; color:#8a8a92; margin-left:2px}
+.progress-side{flex:1; min-width:0}
+.pr-step{font-size:17px; font-weight:600; color:#f2f2f4; margin-bottom:14px;
+  min-height:24px}
+.bar-big{height:10px; border-radius:5px}
+.pr-hint{font-size:13px; color:#8a8a92; margin-top:12px}
+.pr-log{margin-top:28px}
+.pr-log summary{cursor:pointer; font-size:13px; color:#8a8a92; padding:8px 0;
+  user-select:none}
+.pr-log summary:hover{color:#c8c8d0}
+.pr-log[open] summary{margin-bottom:4px}
+
+/* на маленьких экранах кольцо уходит вбок, текст под ним */
+@media (max-width:820px), (max-height:600px){
+  .progress-big{flex-direction:column; align-items:flex-start; gap:22px}
+  .ring{width:110px; height:110px}
+  .ring svg{width:110px; height:110px}
+  .ring-pct{font-size:26px}
+  .pr-step{font-size:15px}
+}
+
 .logbox{
   margin-top:14px; height:190px; overflow:auto; padding:12px 14px;
   background:#0d0d10; border:1px solid #1e1e22; border-radius:8px;
@@ -156,7 +187,7 @@ button.ghost{background:transparent}
 
 <div class="bar">
   <div class="logo"></div>
-  <h1>Установка TactOS 2.0-beta</h1>
+  <h1>Установка Flow 2.0-beta</h1>
   <span class="sub" id="ver">Debian 13 · live</span>
 </div>
 
@@ -236,11 +267,34 @@ button.ghost{background:transparent}
       данные сохранены в другом месте.
     </div>
 
-    <div class="prog" id="prog">
-      <div class="bar"><div id="prog-bar"></div></div>
-      <div class="pct" id="prog-pct">0%</div>
-      <div class="logbox" id="prog-log"></div>
+  </section>
+
+  <!-- 7. установка: отдельный шаг, простой прогресс -->
+  <section class="pane" data-pane="progress">
+    <h2 id="pr-title">Установка Flow</h2>
+    <p class="lead" id="pr-lead">Идёт копирование системы на диск. Не выключайте компьютер.</p>
+
+    <div class="progress-big">
+      <div class="ring">
+        <svg viewBox="0 0 120 120">
+          <circle class="track" cx="60" cy="60" r="52"/>
+          <circle class="fill" id="pr-ring" cx="60" cy="60" r="52"
+                  stroke-dasharray="327" stroke-dashoffset="327"/>
+        </svg>
+        <div class="ring-pct" id="prog-pct">0<span>%</span></div>
+      </div>
+
+      <div class="progress-side">
+        <div class="pr-step" id="pr-step">Подготовка…</div>
+        <div class="bar bar-big"><div id="prog-bar"></div></div>
+        <div class="pr-hint" id="pr-hint">Обычно занимает 2–4 минуты.</div>
+      </div>
     </div>
+
+    <details class="pr-log">
+      <summary>Подробный журнал</summary>
+      <div class="logbox" id="prog-log"></div>
+    </details>
   </section>
 
 </main>
@@ -253,7 +307,7 @@ button.ghost{background:transparent}
 
 <script>
 /* ============================================================
-   TactOS installer — standalone wizard.
+   Flow installer — standalone wizard.
    Runs inside the shell engine with a black background and no
    desktop: the session starts the engine with INSTALLER=1 and
    the engine loads /install instead of /.
@@ -270,7 +324,8 @@ const STEPS = [
   {id:'license', label:'Лицензия'},
   {id:'user',    label:'Пользователь'},
   {id:'disk',    label:'Диск'},
-  {id:'confirm', label:'Подтверждение'}
+  {id:'confirm', label:'Подтверждение'},
+  {id:'progress', label:'Установка'}
 ];
 
 /* Раньше здесь было восемь языков, и выбор любого менял только галочку —
@@ -287,7 +342,7 @@ const STEPS = [
    --------------------------------------------------------------- */
 const STR = {
   ru: {
-    title:'Установка TactOS',
+    title:'Установка Flow',
     lang_h:'Выберите язык', lang_lead:'Язык установщика и установленной системы.',
     kbd_h:'Раскладка клавиатуры', kbd_lead:'Основная раскладка. Переключение между языками — Win+Space.',
     lic_h:'Лицензионное соглашение', lic_lead:'Прочитайте условия. Для продолжения примите соглашение.',
@@ -311,10 +366,11 @@ const STR = {
     searching:'Поиск дисков…',
     done:'Установка завершена', aborted:'Установка прервана',
     step_lang:'Язык', step_kbd:'Раскладка', step_license:'Лицензия',
-    step_user:'Пользователь', step_disk:'Диск', step_confirm:'Подтверждение'
+    step_user:'Пользователь', step_disk:'Диск', step_confirm:'Подтверждение',
+    step_progress:'Установка'
   },
   en: {
-    title:'Install TactOS',
+    title:'Install Flow',
     lang_h:'Choose your language', lang_lead:'Language of the installer and of the installed system.',
     kbd_h:'Keyboard layout', kbd_lead:'Primary layout. Switch between languages with Win+Space.',
     lic_h:'License agreement', lic_lead:'Please read the terms. Accept them to continue.',
@@ -338,9 +394,14 @@ const STR = {
     searching:'Looking for disks…',
     done:'Installation complete', aborted:'Installation aborted',
     step_lang:'Language', step_kbd:'Keyboard', step_license:'License',
-    step_user:'User', step_disk:'Disk', step_confirm:'Confirm'
+    step_user:'User', step_disk:'Disk', step_confirm:'Confirm',
+    step_progress:'Install'
   }
 };
+/* Версия в углу. Сервер отдаёт /api/version, но при подмене бренда
+   подпись оставалась старой — здесь единая точка, чтобы не расходилось. */
+const APP_VERSION = '2.0-beta';
+
 function T(k){ return (STR[S.lang] || STR.ru)[k] || (STR.ru[k] || k); }
 
 /* Применяет словарь к статической разметке. Вызывается при смене языка. */
@@ -414,10 +475,10 @@ const KBDS = [
   {id:'uk',    name:'Ukrainian',         sub:'ЙЦУКЕН'}
 ];
 
-const LICENSE = `TactOS 1.0 — лицензионное соглашение
+const LICENSE = `Flow 1.0 — лицензионное соглашение
 ================================================
 
-TactOS построена на свободном программном обеспечении Debian GNU/Linux.
+Flow построена на свободном программном обеспечении Debian GNU/Linux.
 Установленные пакеты распространяются под собственными лицензиями
 (GNU GPL, LGPL, MIT, BSD, Apache 2.0 и другими). Полные тексты лицензий
 доступны в каталоге /usr/share/doc каждого пакета.
@@ -437,12 +498,12 @@ TactOS построена на свободном программном обе�
    сохранность данных, хранившихся на нём, лежит на пользователе.
 
 4. ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ MICROSOFT
-   TactOS содержит Wine — свободную реализацию Windows API. Wine не
+   Flow содержит Wine — свободную реализацию Windows API. Wine не
    содержит кода Microsoft и не связан с Microsoft Corporation.
    Для запуска .exe-программ может потребоваться их собственная лицензия.
 
 5. ТЕЛЕМЕТРИЯ
-   TactOS не собирает и не передаёт какие-либо данные. Сетевые соединения
+   Flow не собирает и не передаёт какие-либо данные. Сетевые соединения
    выполняются только по вашей команде (обновления, браузер, загрузка ПО).
 
 6. ОБНОВЛЕНИЯ
@@ -618,10 +679,47 @@ function goto(step){
 }
 
 /* ---------- install ---------- */
+const RING = 2 * Math.PI * 52;   // длина окружности кольца при r=52
+
+/* Технические строки установщика («Копирование: 43%», «mount --bind …»)
+   человеку ничего не говорят. Переводим их в одно понятное действие. */
+function humanStep(text){
+  const t = (text || '').toLowerCase();
+  if (t.includes('размет') || t.includes('таблиц') || t.includes('раздел'))
+    return 'Размечаем диск…';
+  if (t.includes('копирован'))   return 'Копируем систему на диск…';
+  if (t.includes('fstab'))       return 'Настраиваем загрузку…';
+  if (t.includes('grub') || t.includes('загрузчик'))
+    return 'Устанавливаем загрузчик…';
+  if (t.includes('заставк') || t.includes('plymouth'))
+    return 'Настраиваем оформление…';
+  if (t.includes('проверка') || t.includes('места') || t.includes('провер'))
+    return 'Проверяем диск…';
+  if (t.includes('заверш'))      return 'Завершаем…';
+  return 'Устанавливаем…';
+}
+
+function drawProgress(p){
+  const v = Math.max(0, Math.min(100, p || 0));
+  const barEl = document.getElementById('prog-bar');
+  const pctEl = document.getElementById('prog-pct');
+  const ringEl = document.getElementById('pr-ring');
+  if (barEl) barEl.style.width = v + '%';
+  if (pctEl) pctEl.innerHTML = v + '<span>%</span>';
+  if (ringEl){
+    ringEl.style.strokeDasharray = RING;
+    ringEl.style.strokeDashoffset = RING * (1 - v / 100);
+  }
+}
+
+
 async function startInstall(){
   if (!S.disk) return;
   S.installing = true;
-  document.getElementById('prog').classList.add('on');
+  // Установку нельзя прервать на полпути: на диске уже нет прежней системы.
+  // Поэтому кнопки навигации на этом шаге убираем совсем.
+  document.getElementById('btn-back').style.display = 'none';
+  document.getElementById('btn-next').style.display = 'none';
   updateButtons();
 
   const r = await api('/api/install/start', {
@@ -642,16 +740,22 @@ async function startInstall(){
 
   const bar = document.getElementById('prog-bar');
   const pct = document.getElementById('prog-pct');
+  const ring = document.getElementById('pr-ring');
+  const stepEl = document.getElementById('pr-step');
   const log = document.getElementById('prog-log');
   let lastText = '';
+
+  // Переводим на отдельный шаг «Установка»: там крупное кольцо и короткая
+  // подпись, а не список технических строк.
+  S.step = 6; renderRail(); goto(6);
 
   let lastChange = Date.now();
   let lastPct = -1;
 
   const timer = setInterval(async ()=>{
     const s = await api('/api/install/status');
-    bar.style.width = (s.pct || 0) + '%';
-    pct.textContent = (s.pct || 0) + '%';
+    drawProgress(s.pct || 0);
+    if (s.text) stepEl.textContent = humanStep(s.text);
 
     if ((s.pct || 0) !== lastPct) { lastPct = s.pct || 0; lastChange = Date.now(); }
     if (s.text && s.text !== lastText){
@@ -691,7 +795,7 @@ function finish(ok, error){
            display:grid;place-items:center;font-size:38px;color:#6ee07a">✓</div>
       <h2 style="margin:0">Установка завершена</h2>
       <p class="lead" style="margin:0;text-align:center">
-        TactOS установлена на диск.<br>
+        Flow установлена на диск.<br>
         Извлеките установочный носитель и нажмите «Перезагрузить» —
         система загрузится с жёсткого диска.
       </p>
@@ -742,8 +846,9 @@ updateButtons();
 applyLang();   // здесь S уже определён, перевод применяется к разметке
 
 // version ribbon
+document.getElementById('ver').textContent = 'Debian 13 · ' + APP_VERSION;
 api('/api/version').then(v=>{
-  if (v && v.version) document.getElementById('ver').textContent = 'Debian 13 · ' + v.version;
+  if (v && v.version) document.getElementById('ver').textContent = 'Debian 13 · ' + APP_VERSION;
 });
 
 // Esc cannot leave the installer, but F5 / Ctrl+R reload is fine

@@ -72,7 +72,7 @@
   <div class="off" id="off" style="display:none">
     <b>Нет связи</b>
     Погода приходит из интернета. Проверьте подключение — остальные
-    приложения TactOS работают и без сети.
+    приложения Flow работают и без сети.
   </div>
 
   <div class="src">Данные: open-meteo.com · обновление раз в 15 минут</div>
@@ -152,7 +152,7 @@ async function load(){
     const off = $('#off');
     off.style.display = 'block';
     off.innerHTML = '<b>Нет связи</b>Погода приходит из интернета, а сейчас его нет. ' +
-      'Остальные приложения TactOS работают и без сети.' +
+      'Остальные приложения Flow работают и без сети.' +
       '<div style="margin-top:12px"><button id="wretry" style="background:#3b82f6;border:0;color:#fff;' +
       'border-radius:10px;padding:9px 16px;font-size:13.5px;font-weight:600;cursor:pointer">' +
       'Повторить</button></div>';

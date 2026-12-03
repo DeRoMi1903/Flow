@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>TactOS</title>
+<title>Flow</title>
 <style>
 @font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
 @font-face{font-family:"Open Sans Tact";src:url("assets/OpenSans-Bold.ttf") format("truetype");font-weight:700;font-display:swap}
 /* =============================================================
-   TactOS — оболочка (светлая и тёмная темы)
+   Flow — оболочка (светлая и тёмная темы)
    ============================================================= */
 :root{
   --font:"Open Sans Tact","Segoe UI Variable","Segoe UI","Noto Sans","DejaVu Sans",sans-serif;
@@ -471,8 +471,8 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
 
 <div id="taskbar">
   <div class="tb-inner" id="tb-inner">
-    <button id="tb-start" title="Пуск">
-      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h8.6v8.6H3V3zm9.4 0H21v8.6h-8.6V3zM3 12.4h8.6V21H3v-8.6zm9.4 0H21V21h-8.6v-8.6z"/></svg>
+    <button id="tb-start" title="Пуск — Flow">
+      <img src="assets/logo.svg" alt="Flow" width="22" height="22" draggable="false">
     </button>
     <div id="tb-apps" style="display:flex; gap:2px"></div>
   </div>
@@ -676,7 +676,7 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
 
 <div class="win" id="win-setup">
   <div class="win-title">
-    <div class="wt-left"><span class="wt-ic" id="setup-ic"></span><span>Установка TactOS</span></div>
+    <div class="wt-left"><span class="wt-ic" id="setup-ic"></span><span>Установка Flow</span></div>
     <div class="win-btns"><button class="close" data-close="win-setup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   </div>
   <div class="win-body" id="setup-body" style="padding:20px 24px">
@@ -762,7 +762,7 @@ html[data-theme="dark"] .logbox{background:rgba(0,0,0,.35)}
   </div>
   <div class="win-body games-body">
     <div class="games-head">
-      <h2>Игры TactOS</h2>
+      <h2>Игры Flow</h2>
       <p>Все игры работают без интернета и сохраняют рекорды на этом устройстве.</p>
     </div>
     <div class="games-grid" id="games-grid"></div>
@@ -835,7 +835,7 @@ window.onerror = function(msg, src, line, col){
   try{ fetch('/api/clientlog', {method:'POST', body: JSON.stringify({err: msg, line: line, col: col})}); }catch(e){}
 };
 /* =============================================================
-   TactOS — логика оболочки
+   Flow — логика оболочки
    ============================================================= */
 "use strict";
 
@@ -910,7 +910,7 @@ const APPS = {
   snip:   {nm:'Экран-ножницы',   ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#0067c0" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M20 4L8.2 15.8M8.2 8.2L20 20"/></svg>`, act:()=>openSnip()},
   monitor:{nm:'Монитор системы', ic:svg('update',28), act:()=>openMonitor()},
   weather:{nm:'Погода',          ic:`<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="#fbbf24" stroke="none"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>`, act:()=>openWeather()},
-  setup:  {nm:'Установка TactOS', ic:svgDisk(28), act:()=>openSetup()}
+  setup:  {nm:'Установка Flow', ic:svgDisk(28), act:()=>openSetup()}
 };
 
 /* ---------- игры и браузер ----------
@@ -1181,7 +1181,7 @@ const DESK = [
   {nm:'Документы', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Documents'));}},
   {nm:'Загрузки',  ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Downloads'));}},
   {nm:'Изображения', ic:svgFolder(44), act:()=>{openWin('win-files'); expGo(H('Pictures'));}},
-  {nm:'Установить TactOS', ic:svgDisk(44), act:()=>{
+  {nm:'Установить Flow', ic:svgDisk(44), act:()=>{
       // leave the live desktop and hand the screen to the wizard
       fetch('/api/ui/open', {method:'POST',
         body: JSON.stringify({window:'installer-mode'})});
@@ -1308,8 +1308,8 @@ function renderStart(all){
   if (rec) rec.style.display = all ? 'none' : '';
   if (!rec) return;
   rec.innerHTML='';
-  [['Добро пожаловать в TactOS','Советы по работе с интерфейсом', null],
-   ['TactOS','Сенсорный режим включён', null],
+  [['Добро пожаловать в Flow','Советы по работе с интерфейсом', null],
+   ['Flow','Сенсорный режим включён', null],
    ['Загрузки','Недавние файлы из папки «Загрузки»', ()=>{openWin('win-files'); expGo(H('Downloads'));}]
   ].forEach(([t,s,act])=>{
     const b = el('button','rec-item');
@@ -1550,7 +1550,7 @@ function renderSettings(){
   else if (setTabName==='update'){
     b.innerHTML = `
       <div class="set-section"><h3>Центр обновления</h3>
-        ${row('update','Проверка обновлений','GitHub: DeRoMi1903/TactOS',
+        ${row('update','Проверка обновлений','GitHub: DeRoMi1903/Flow',
           `<button class="btn" id="upd-check">Проверить</button>`)}
         <div id="upd-info" style="margin:10px 0 0; padding:14px 16px; border-radius:8px;
              background:var(--c-card); border:1px solid var(--c-border)">
@@ -1593,7 +1593,7 @@ async function loadSysInfo(){
   if (box){
     box.innerHTML = `<h3>О системе</h3>
       ${row('monitor','Устройство','Имя: tactos','')}
-      ${row('info','Версия', (d.os_name||'TactOS') +
+      ${row('info','Версия', (d.os_name||'Flow') +
           ' <span class="beta-badge">beta</span>', '')}
       ${row('term','Ядро', d.kernel||'—','')}
       ${row('update','Память', d.mem||'—','')}
@@ -1971,8 +1971,8 @@ async function firstBoot(){
   if (!installed){
     // give the user a clear way in instead of a silent live session
     setTimeout(()=>{
-      toast('TactOS запущена с носителя',
-            'Откройте «Установить TactOS», чтобы поставить систему на диск', false, 9000);
+      toast('Flow запущена с носителя',
+            'Откройте «Установить Flow», чтобы поставить систему на диск', false, 9000);
     }, 2500);
   }
 }
@@ -1987,7 +1987,7 @@ firstBoot().finally(()=>{
   tickClock();
   pollStatus();
   setTimeout(()=>{
-    toast('Добро пожаловать в TactOS','Система готова к работе. Откройте «Пуск» в панели задач.');
+    toast('Добро пожаловать в Flow','Система готова к работе. Откройте «Пуск» в панели задач.');
   }, 900);
 });
 

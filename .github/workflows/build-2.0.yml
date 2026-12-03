@@ -1,4 +1,4 @@
-name: Build TactOS ISO
+name: Build Flow ISO
 
 on:
   workflow_dispatch:
@@ -51,9 +51,9 @@ jobs:
           # build.sh runs under sudo -> out/ is root-owned; take it back
           sudo chown -R "$(id -u):$(id -g)" out/
           ls -lh out/
-          sha256sum out/TactOS-2.0-beta-amd64.iso | tee out/SHA256SUMS.txt
+          sha256sum out/Flow-2.0-beta-amd64.iso | tee out/SHA256SUMS.txt
           {
-            echo "### TactOS ISO готов"
+            echo "### Flow ISO готов"
             echo ""
             echo '```'
             ls -lh out/
@@ -63,7 +63,7 @@ jobs:
 
       - name: Pack the shell for in-system updates (small download)
         run: |
-          # The updater inside TactOS pulls this zip, not the 1.5 GB ISO.
+          # The updater inside Flow pulls this zip, not the 1.5 GB ISO.
           # Layout inside: shell/web/... with a version marker.
           sudo chown -R "$(id -u):$(id -g)" out/ 2>/dev/null || true
           STAGE=/tmp/shellpkg
@@ -71,19 +71,19 @@ jobs:
           cp -a rootfs-overlay/opt/tactos/shell/web "$STAGE/shell/web"
           echo "build-${{ github.run_number }}" > "$STAGE/shell/.shell-version"
           echo "build-${{ github.run_number }}" > "$STAGE/VERSION"
-          ( cd "$STAGE" && zip -qr "$GITHUB_WORKSPACE/out/TactOS-shell.zip" shell VERSION )
-          ls -lh "$GITHUB_WORKSPACE/out/TactOS-shell.zip"
+          ( cd "$STAGE" && zip -qr "$GITHUB_WORKSPACE/out/Flow-shell.zip" shell VERSION )
+          ls -lh "$GITHUB_WORKSPACE/out/Flow-shell.zip"
 
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TactOS-2.0-beta-amd64-iso
-          path: out/TactOS-2.0-beta-amd64.iso
+          name: Flow-2.0-beta-amd64-iso
+          path: out/Flow-2.0-beta-amd64.iso
           compression-level: 0
           retention-days: 30
 
       - name: Publish ISO as Release (direct link, no login needed)
-        if: always() && hashFiles('out/TactOS-2.0-beta-amd64.iso') != ''
+        if: always() && hashFiles('out/Flow-2.0-beta-amd64.iso') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -91,14 +91,14 @@ jobs:
           # an existing tag must not fail the pipeline (re-runs share run numbers)
           gh release view "$TAG" >/dev/null 2>&1 && gh release delete "$TAG" --yes || true
           gh release create "$TAG" \
-            --title "TactOS 2.0-beta — сборка #${{ github.run_number }}" \
-            --notes "Автоматически собранный загрузочный образ TactOS 2.0-beta (Debian 13 live).
+            --title "Flow 2.0-beta — сборка #${{ github.run_number }}" \
+            --notes "Автоматически собранный загрузочный образ Flow 2.0-beta (Debian 13 live).
 
           Бета: интерфейс, браузер, игры и приложения работают, но возможны шероховатости.
 
           **Как записать на флешку:** balenaEtcher, Rufus (режим DD) или Ventoy.
           **Учётные записи:** touch / touch, root / root — смените после первого входа." \
-            out/TactOS-2.0-beta-amd64.iso out/TactOS-shell.zip out/SHA256SUMS.txt
+            out/Flow-2.0-beta-amd64.iso out/Flow-shell.zip out/SHA256SUMS.txt
           {
             echo ""
             echo "Прямая ссылка: ${{ github.server_url }}/${{ github.repository }}/releases/tag/$TAG"

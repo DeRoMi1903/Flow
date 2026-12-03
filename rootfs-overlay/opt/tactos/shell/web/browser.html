@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>TactOS — Браузер</title>
+<title>Flow — Браузер</title>
 <style>
-  /* ─────────────────────────── Браузер TactOS ───────────────────────────
+  /* ─────────────────────────── Браузер Flow ───────────────────────────
      Отдельное окно со вкладками. Вкладка — это iframe: WebKitGTK рисует
      сайт сам, оболочке остаётся рамка и управление. Всё, что браузер
      разрешает, он разрешает и здесь — политика та же, что у системного
@@ -626,7 +626,7 @@ $('#m-clear').addEventListener('click', () => {
   flash('История очищена');
 });
 $('#m-close').addEventListener('click', () => {
-  if (window.TactOS && TactOS.closeWindow) TactOS.closeWindow();
+  if (window.Flow && Flow.closeWindow) Flow.closeWindow();
   else history.back();
 });
 

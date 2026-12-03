@@ -1200,7 +1200,7 @@ class Api(BaseHTTPRequestHandler):
             # The shell must not guess where the user's home is: the name is
             # chosen in the greeter, so the backend is the one authority.
             me = current_user()
-            return self._json({"os_name": "TactOS {} «{}»".format(VERSION, CODENAME),
+            return self._json({"os_name": "Flow {}".format(VERSION),
                                "kernel": kern, "mem": mem, "uptime": up,
                                "user": me, "home": user_home(me)})
         if p == "/api/wifi":

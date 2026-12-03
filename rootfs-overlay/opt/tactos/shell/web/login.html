@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>TactOS — вход</title>
+<title>Flow — вход</title>
 <style>
-  /* Экран входа TactOS.
+  /* Экран входа Flow.
      Поднимается ДО сеанса: за ним ещё нет рабочего стола, поэтому это не
      «блокировка», а настоящий вход. Ничего не ломается, если учёток нет
      вовсе — тогда экран превращается в «первый запуск» и создаёт учётку.
@@ -40,6 +40,7 @@
 
   /* Марка сидит над часами и не пересекается с ними: часы начинаются ниже. */
   .brand{padding-top:3.2vh;text-align:center;flex:none;
+    display:flex; align-items:center; justify-content:center; gap:9px;
     font-size:12px;font-weight:600;letter-spacing:.16em;color:#7fb6e8;
     text-transform:uppercase;opacity:.75}
   .brand .beta{font-size:10px;background:#0b6fd4;color:#fff;border-radius:4px;
@@ -109,7 +110,10 @@
 
 <div class="bg"></div>
 
-<div class="brand">TactOS<span class="beta">beta</span></div>
+<div class="brand">
+  <img src="assets/logo.svg" alt="" width="30" height="30">
+  <span>Flow</span><span class="beta">beta</span>
+</div>
 
 <div class="clock">
   <div class="t" id="clock-time">--:--</div>
@@ -142,7 +146,7 @@
 
       <div class="warn hidden" id="live-warn">
         Система запущена с носителя: учётная запись не сохранится после
-        перезагрузки. Чтобы вход запомнился, установите TactOS на диск.
+        перезагрузки. Чтобы вход запомнился, установите Flow на диск.
       </div>
 
       <form id="form-create" autocomplete="off">

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================================
-# TactOS — in-chroot configuration script.
+# Flow — in-chroot configuration script.
 # Runs inside the freshly bootstrapped Debian rootfs (see build.sh).
 # Expects the project copied to /builder inside the rootfs.
 # ============================================================================
@@ -154,14 +154,14 @@ passwd -d root 2>/dev/null || true
 # выключить, создав /etc/tactos-skip-greeter.
 
 # ---------------------------------------------------------------- hostname / locale
-echo tactos > /etc/hostname
+echo flow > /etc/hostname
 cat > /etc/hosts <<'EOF'
 127.0.0.1 localhost
 127.0.1.1 tactos
 ::1       localhost ip6-localhost
 EOF
 cat > /etc/machine-info <<'EOF'
-PRETTY_HOSTNAME="TactOS"
+PRETTY_HOSTNAME="Flow"
 EOF
 
 sed -i 's/^# *ru_RU.UTF-8 UTF-8/ru_RU.UTF-8 UTF-8/; s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen || true
@@ -209,12 +209,12 @@ fi
 
 # ---------------------------------------------------------------- fstab / boot
 cat > /etc/fstab <<'EOF'
-# TactOS runs from the ISO image; the live system adds its own overlay.
+# Flow runs from the ISO image; the live system adds its own overlay.
 proc  /proc  proc  defaults  0 0
 sysfs /sys   sysfs defaults  0 0
 EOF
 
-# X-сессия TactOS: подменяем системный xinitrc, чтобы любой startx/xinit
+# X-сессия Flow: подменяем системный xinitrc, чтобы любой startx/xinit
 # открывал наш сенсорный интерфейс, а не fallback-оконный менеджер
 if [ -f /etc/X11/xinit/xinitrc ] && [ ! -f /etc/X11/xinit/xinitrc.debian ]; then
   mv /etc/X11/xinit/xinitrc /etc/X11/xinit/xinitrc.debian
@@ -240,7 +240,7 @@ chmod 755 /etc/skel/.xinitrc /etc/skel/.xsession
 # ровно так же, как это делал старый ~/.bash_profile зашитого пользователя,
 # но теперь шаблон достаётся каждому, кого создаст useradd -m.
 cat > /etc/skel/.bash_profile <<'EOF'
-# TactOS: интерактивный вход на графической консоли поднимает сеанс
+# Flow: интерактивный вход на графической консоли поднимает сеанс
 if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
     exec /usr/local/bin/tactos-launch
 fi
@@ -287,7 +287,7 @@ EOF
 # ---------------------------------------------------------------- systemd units
 cat > /etc/systemd/system/actdbus.service <<'EOF'
 [Unit]
-Description=TactOS system D-Bus broker
+Description=Flow system D-Bus broker
 After=dbus.socket
 DefaultDependencies=no
 [Service]
@@ -299,7 +299,7 @@ EOF
 
 cat > /etc/systemd/system/tactos.service <<'EOF'
 [Unit]
-Description=TactOS system service (touch UI backend)
+Description=Flow system service (touch UI backend)
 # Без After=network.target: сервер слушает 127.0.0.1 и в сети не нуждается.
 # С этой строкой на машине без сетевого адаптера запуск ждал сетевой
 # таймаут, и загрузка выглядела зависшей на «инициализации устройств».
@@ -318,7 +318,7 @@ EOF
 
 cat > /etc/systemd/system/tactos-wineboot.service <<'EOF'
 [Unit]
-Description=TactOS: prepare Wine prefix for the touch user
+Description=Flow: prepare Wine prefix for the touch user
 After=multi-user.target
 ConditionPathExists=/usr/bin/wine
 [Service]
@@ -345,7 +345,7 @@ GRUB_RECORDFAIL_TIMEOUT=1
 GRUBTAIL
 
 
-# tty1 принадлежит сеансу TactOS через собственный юнит (tactos-session.service),
+# tty1 принадлежит сеансу Flow через собственный юнит (tactos-session.service),
 # а не через getty+login+bash: раньше сеанс поднимался из ~/.bash_profile
 # зашитого пользователя, то есть был жёстко привязан к имени. Теперь цепочки
 # «agetty → login → bash → startx» нет вообще, а значит нечему и падать
@@ -356,7 +356,7 @@ mkdir -p /etc/systemd/system/getty@tty1.service.d
 # его запустить, ExecStart перебит и консоль не отберут.
 cat > /etc/systemd/system/getty@tty1.service.d/zz-tactos-autologin.conf <<'EOF'
 [Service]
-# tty1 занят графическим сеансом TactOS; getty здесь не нужен.
+# tty1 занят графическим сеансом Flow; getty здесь не нужен.
 ExecStart=
 ExecStart=/bin/true
 EOF
@@ -366,7 +366,7 @@ systemctl enable getty@tty2.service >/dev/null 2>&1 || true
 
 # --- вход и защита от чужого автовхода ---------------------------------------
 # Раньше здесь был автовход под зашитым «touch». Теперь имени нет: getty
-# остаётся обычным getty, а графический вход делает экран TactOS (greeter)
+# остаётся обычным getty, а графический вход делает экран Flow (greeter)
 # внутри X-сеанса. Поэтому автовход не нужен вообще — не нужен и agetty
 # с --autologin, который до этого входил под несуществующей учёткой.
 #
@@ -378,10 +378,10 @@ systemctl enable getty@tty2.service >/dev/null 2>&1 || true
 #      задаём: его выбирает человек при входе);
 #   2) глушим генератор совсем (это делает build.sh после установки пакета);
 #   3) на getty@tty1 не остаётся drop-in с автовходом — tty1 занимает сеанс
-#      TactOS, а консоль tty2 остаётся страховкой с обычным входом.
+#      Flow, а консоль tty2 остаётся страховкой с обычным входом.
 mkdir -p /etc/live/config.conf.d
 cat > /etc/live/config.conf.d/tactos.conf <<'EOF'
-# TactOS: автовход не используется — вход выполняет экран TactOS.
+# Flow: автовход не используется — вход выполняет экран Flow.
 # Имя пользователя здесь намеренно не задано.
 LIVE_HOSTNAME="tactos"
 EOF
@@ -460,7 +460,7 @@ systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 chmod 755 /usr/local/bin/tactos-*
 
 # ---------------------------------------------------------------- plymouth
-# Загрузочная заставка: тёмный экран, логотип TactOS, прогресс-бар с процентами.
+# Загрузочная заставка: тёмный экран, логотип Flow, прогресс-бар с процентами.
 # Экран загрузки принадлежит Plymouth: пока он жив, текста на консоли не
 # видно. show-splash/permissions — servce, который рисует заставку сразу
 # после загрузки ядра и не отдаёт экран тексту.
@@ -596,7 +596,7 @@ chmod 644 /etc/tactos-version
 mkdir -p /etc/skel/Desktop /etc/skel/Documents /etc/skel/Downloads /etc/skel/Pictures
 rm -rf /etc/skel/.tactos
 cat > /etc/skel/Desktop/README.txt <<'EOF'
-TactOS — быстрый старт
+Flow — быстрый старт
 ======================
 
 1. Файлы:    встроенное приложение «Файлы» (домашняя папка, USB, C: после Wine)
@@ -612,12 +612,12 @@ chmod 644 /etc/skel/Desktop/README.txt
 
 cat > /etc/issue <<'EOF'
 
-  TactOS 2.0 «Такт» (beta) — touch-first Linux
+  Flow 2.0-beta — система, в которой всё течёт
   Учётная запись — та, которую вы создали при первом входе.
 
 EOF
 cat > /etc/motd <<'EOF'
-Добро пожаловать в TactOS.
+Добро пожаловать в Flow.
 Системные команды: tactos-sysupdate — обновить пакеты, tactos-launch — запустить интерфейс.
 EOF
 
