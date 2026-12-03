@@ -8,7 +8,7 @@ echo  ============================================
 echo    TactOS 1.0 - ISO build
 echo  ============================================
 echo.
-echo  Two ways to get TactOS-1.0-amd64.iso:
+echo  Two ways to get TactOS-2.0-beta-amd64.iso:
 echo.
 echo    [A] Cloud build on GitHub  - RECOMMENDED
 echo        No installs on this PC. No WSL. No Docker.

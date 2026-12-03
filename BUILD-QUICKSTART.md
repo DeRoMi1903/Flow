@@ -33,7 +33,7 @@ sudo ./tools/build.sh            # полная сборка ISO (или: make i
    ```
 2. В репозитории откройте **Actions → Build TactOS ISO → Run workflow**.
 3. Через ~40 минут скачайте готовый ISO из раздела **Artifacts**
-   (файл `TactOS-1.0-amd64-iso`). Если ISO больше лимита артефакта,
+   (файл `TactOS-2.0-beta-amd64-iso`). Если ISO больше лимита артефакта,
    обрежьте его через форк-репозиторий с release/pages или запустите
    сборку на любой Linux-машине.
 
