@@ -2428,8 +2428,13 @@ function renderSettings(){
     $('#set-apply').addEventListener('click', ()=>{
       api('/api/brightness',{value:+sb.value});
       api('/api/volume',{value:+sv.value});
-      // Разрешение экрана: список берётся у X через xrandr. Раньше этой
-    // возможности не было — размер экрана задавался только драйвером.
+      toast('Дисплей и звук','Настройки применены');
+    });
+
+    // Разрешение экрана: список берётся у X через xrandr.
+    // Раньше этот код стоял ВНУТРИ обработчика «Применить»: список
+    // заполнялся только после нажатия кнопки, а до тех пор в поле висело
+    // «загрузка…» — выглядело как сломанная настройка.
     const resSel = document.getElementById('set-res');
     if (resSel){
       api('/api/display').then(d => {
@@ -2437,6 +2442,7 @@ function renderSettings(){
         if (!d || !d.ok || !d.modes || !d.modes.length){
           resSel.innerHTML = '<option>недоступно</option>';
           resSel.disabled = true;
+          resSel.title = 'Видеодрайвер не сообщает доступных режимов';
           return;
         }
         d.modes.forEach(m => {
@@ -2453,19 +2459,30 @@ function renderSettings(){
         });
       });
     }
-
-    toast('Дисплей и звук','Настройки применены');
-    });
     $('#set-shutdown').addEventListener('click', ()=>doPower('shutdown'));
     $('#set-reboot').addEventListener('click', ()=>doPower('reboot'));
   }
   else if (setTabName==='network'){
+    // Раньше здесь был только список Wi-Fi: на машине с кабелем человек
+    // видел «Сети не найдены» и не понимал, что подключение вообще есть.
     b.innerHTML = `
+      <div class="set-section"><h3>Проводное подключение</h3>
+        <div id="wired-state"><div class="notif-empty" style="padding:14px 0">Проверяю…</div></div>
+        <button class="btn ghost" id="wired-retry" style="margin-top:8px">Подключить заново</button>
+      </div>
       <div class="set-section"><h3>Wi-Fi</h3>
-        <div id="wifi-list"><div class="notif-empty" style="padding:20px 0">Сканирую сети…</div></div>
+        <div id="wifi-list"><div class="notif-empty" style="padding:14px 0">Сканирую сети…</div></div>
         <button class="btn ghost" id="wifi-scan" style="margin-top:8px">Обновить список</button>
       </div>`;
     $('#wifi-scan').addEventListener('click', scanWifi);
+    $('#wired-retry').addEventListener('click', async ()=>{
+      const b = $('#wired-retry');
+      b.disabled = true; b.textContent = 'Подключаю…';
+      await api('/api/wired/retry', {});
+      await wiredState();
+      b.disabled = false; b.textContent = 'Подключить заново';
+    });
+    wiredState();
     scanWifi();
   }
   else if (setTabName==='personal'){
@@ -2544,6 +2561,28 @@ async function loadSysInfo(){
 }
 
 /* ---------- wifi ---------- */
+async function wiredState(){
+  const box = $('#wired-state');
+  if (!box) return;
+  const st = await api('/api/wired');
+  if (!st || !st.device){
+    box.innerHTML = '<div class="notif-empty" style="padding:14px 0">Кабель не подключён — сетевой адаптер не найден.</div>';
+    return;
+  }
+  let dot, word;
+  if (st.connected){ dot = '#22c55e'; word = 'Подключено'; }
+  else if (st.carrier){ dot = '#f59e0b'; word = 'Кабель есть, адрес не получен'; }
+  else { dot = '#94a3b8'; word = 'Кабель не подключён'; }
+  box.innerHTML =
+    '<div style="display:flex;align-items:center;gap:10px;padding:6px 0">'+
+      '<span style="width:9px;height:9px;border-radius:50%;background:'+dot+';flex:none"></span>'+
+      '<div><b>'+ (st.device) +'</b>'+
+      '<div style="opacity:.75;font-size:13px">'+word+(st.addr?(' · '+st.addr):'')+'</div></div>'+
+    '</div>'+
+    (st.connected ? '' : '<div class="notif-empty" style="padding:8px 0;font-size:13px">'+
+      'Если кабель подключён, адрес выдаёт роутер автоматически. Нажмите «Обновить», когда кабель вставлен.</div>');
+}
+
 async function scanWifi(){
   const list = $('#wifi-list');
   if (!list) return;
@@ -2939,6 +2978,7 @@ const Dock = (() => {
   setFloating();
   return { update };
 })();
+
 /* ---------- status polling ---------- */
 async function pollStatus(){
   const s = await api('/api/status');

@@ -63,6 +63,11 @@ CORE_PKGS=(
   xserver-xorg-legacy
   xserver-xorg-video-amdgpu xserver-xorg-video-intel xserver-xorg-video-nouveau
   xserver-xorg-video-vesa
+  # Драйвер видеокарты VMware. Без него X поднимается на vesa/(EE) с единственным
+  # режимом, и смена разрешения невозможна: в списке остаётся один пункт. Именно так
+  # выглядел «список режимов» на виртуальной машине.
+  xserver-xorg-video-vmware
+  xserver-xorg-video-qxl
   x11-xserver-utils x11-xkb-utils xkb-data
   openbox
   python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
@@ -285,6 +290,24 @@ Section "ServerFlags"
     Option "StandbyTime" "0"
     Option "SuspendTime" "0"
     Option "OffTime" "0"
+EndSection
+
+# Запасные режимы экрана.
+#
+# На виртуальной машине видеодрайвер может отдать ровно один режим — тогда в
+# Параметрах выбрать нечего, и «смена разрешения» остаётся пустым обещанием.
+# Эти строки добавляют к списку несколько обычных размеров: xrandr показывает
+# их рядом с родным режимом, и выбрать есть из чего на любом адаптере.
+Section "Monitor"
+    Identifier "Flow"
+    Option "PreferredMode" "1280x800"
+    Modeline "1024x600"   49.00  1024 1064 1168 1312  600 601 604 622 -HSync +Vsync
+    Modeline "1280x720"   74.48  1280 1336 1472 1664  720 721 724 746 -HSync +Vsync
+    Modeline "1280x800"   83.50  1280 1352 1480 1680  800 803 809 831 -HSync +Vsync
+    Modeline "1366x768"   85.25  1366 1436 1579 1792  768 771 774 798 +HSync +Vsync
+    Modeline "1440x900"  106.50  1440 1528 1672 1904  900 903 909 934 -HSync +Vsync
+    Modeline "1600x900"  118.25  1600 1696 1856 2112  900 903 908 934 -HSync +Vsync
+    Modeline "1920x1080" 148.50  1920 2008 2052 2200 1080 1084 1089 1125 +HSync +Vsync
 EndSection
 EOF
 

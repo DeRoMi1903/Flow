@@ -168,6 +168,22 @@ def apt_install(pkgs, log_lines=None, timeout=1500):
     return False
 
 
+def x_env():
+    """Окружение для команд, которым нужен экран (X11).
+
+    Сервер запускается службой, у которой нет ни DISPLAY, ни XAUTHORITY, и
+    без этого любая X-команда молча падает: именно поэтому список
+    разрешений экрана оставался на «загрузка…», хотя xrandr в системе есть.
+    """
+    env = dict(os.environ)
+    env["DISPLAY"] = os.environ.get("DISPLAY") or ":0"
+    who = current_user()
+    env["XAUTHORITY"] = path_in_home(".Xauthority")
+    env["HOME"] = user_home(who)
+    env.pop("WAYLAND_DISPLAY", None)
+    return env
+
+
 def launch(cmd, ui=True):
     env = dict(os.environ)
     env.setdefault("DISPLAY", ":0")
@@ -371,6 +387,41 @@ def _mail_send(to, subject, body):
     r = _mail_save(d["inbox"], d["sent"])
     r["ok"] = True
     return r
+
+
+def wired_state():
+    """Состояние проводного подключения — по фактам, а не по догадке.
+
+    Нужно, чтобы в Параметрах было видно, на каком шаге нет сети: адаптера
+    нет вовсе, кабель не воткнут, или адрес не выдан. Без этого человек
+    видит только «не работает» и не может сказать, что именно.
+    """
+    dev, carrier, addr, connected = "", None, "", False
+    try:
+        names = [n for n in os.listdir("/sys/class/net")
+                 if n != "lo" and not n.startswith(("wl", "docker", "veth", "virbr"))]
+        # предпочитаем реальный проводной адаптер
+        names.sort(key=lambda n: (not n.startswith(("e", "en")), n))
+        if names:
+            dev = names[0]
+    except OSError:
+        pass
+    if dev:
+        try:
+            with open("/sys/class/net/%s/carrier" % dev) as f:
+                carrier = f.read().strip() == "1"
+        except OSError:
+            carrier = None
+        try:
+            rc, out, _ = run(["ip", "-4", "-o", "addr", "show", dev], timeout=8)
+            m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out or "")
+            if m:
+                addr = m.group(1)
+                connected = True
+        except Exception:  # noqa: BLE001
+            pass
+    return {"device": dev, "carrier": carrier, "addr": addr,
+            "connected": connected}
 
 
 def net_is_wireless():
@@ -1259,6 +1310,25 @@ class Api(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _display_info(self):
+        rc, out, _ = run(["xrandr"], timeout=10, env=x_env())
+        modes, current = [], ""
+        if rc == 0:
+            for line in out.splitlines():
+                m = re.match(r"^\s*(\d+x\d+)\s+([\d.]+)(\*)?", line)
+                if m:
+                    if m.group(3):
+                        current = m.group(1)
+                    if m.group(1) not in [x[0] for x in modes]:
+                        modes.append((m.group(1), float(m.group(2))))
+            if not current and modes:
+                first = out.splitlines()[0] if out else ""
+                cur = re.search(r"(\d+x\d+)", first)
+                if cur:
+                    current = cur.group(1)
+        return {"ok": rc == 0, "current": current,
+                "modes": [{"size": m[0], "hz": m[1]} for m in modes]}
+
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False))
 
@@ -1344,34 +1414,15 @@ class Api(BaseHTTPRequestHandler):
                                "kernel": kern, "mem": mem, "uptime": up,
                                "user": me, "home": user_home(me),
                                "installed": os.path.exists("/etc/tactos-installed")})
+        if p == "/api/wired":
+            return self._json(wired_state())
         if p == "/api/display":
-            # Разрешение экрана. Раньше такой возможности не было вовсе:
-            # человек видел рабочий стол в том размере, какой дал X по
-            # умолчанию, и не мог ничего изменить.
-            env2 = {**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
-            rc, out, _ = run(["xrandr"], timeout=10, env=env2)
-            modes, current = [], ""
-            if rc == 0:
-                for line in out.splitlines():
-                    m = re.match(r"^\s*(\d+x\d+)\s+([\d.]+)(\*)?", line)
-                    if m:
-                        if m.group(3):
-                            current = m.group(1)
-                        if m.group(1) not in [x[0] for x in modes]:
-                            modes.append((m.group(1), float(m.group(2))))
-                # первый режим в списке помечен * — это текущий
-                if not current and modes:
-                    first = out.splitlines()[0] if out else ""
-                    cur = re.search(r"(\d+x\d+)", first)
-                    if cur: current = cur.group(1)
-            return self._json({"ok": rc == 0, "current": current,
-                               "modes": [{"size": m[0], "hz": m[1]} for m in modes]})
+            return self._json(self._display_info())
         if p == "/api/display/set" and q.get("size"):
-            env2 = {**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
             size = q.get("size")[0]
             if not re.match(r"^\d{3,5}x\d{3,5}$", size):
                 return self._json({"ok": False, "error": "неверный размер"})
-            rc, out, err = run(["xrandr", "-s", size], timeout=20, env=env2)
+            rc, out, err = run(["xrandr", "-s", size], timeout=20, env=x_env())
             # Запоминаем выбор: после перезагрузки X поднимается в том же
             # размере, иначе настройка терялась бы каждый раз.
             if rc == 0:
@@ -1533,12 +1584,40 @@ class Api(BaseHTTPRequestHandler):
         if p == "/api/mail/send":
             return self._json(_mail_send(body.get("to"), body.get("subject"), body.get("body")))
 
+        if p == "/api/wired":
+            return self._json(wired_state())
+        if p == "/api/display":
+            # Чтение списка режимов. Оболочка зовёт api(), а он шлёт POST —
+            # без этого маршрута ответ был «unknown», и список разрешений
+            # навсегда оставался на пункте «загрузка…».
+            return self._json(self._display_info())
+        if p == "/api/display/set" and body.get("size"):
+            size = str(body.get("size"))
+            if not re.match(r"^\d{3,5}x\d{3,5}$", size):
+                return self._json({"ok": False, "error": "неверный размер"})
+            rc, out, err = run(["xrandr", "-s", size], timeout=20, env=x_env())
+            if rc == 0:
+                try:
+                    with open("/etc/tactos-display", "w") as f:
+                        f.write(size + "\n")
+                except OSError:
+                    pass
+            return self._json({"ok": rc == 0, "size": size, "error": err if rc else ""})
+        if p == "/api/wired/retry":
+            # Явный повтор: погасить и поднять проводное соединение заново.
+            # Нужен, когда кабель вставили уже после загрузки.
+            dev = wired_state().get("device") or ""
+            out = []
+            for cmd in (["nmcli", "device", "connect", dev] if dev else ["true"],):
+                rc, o, e = run(cmd, timeout=25)
+                out.append((o or "") + (e or ""))
+            return self._json({"ok": True, "out": " ".join(out)[:400]})
         if p == "/api/display/set":
             env2 = {**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
             size = str(body.get("size") or "")
             if not re.match(r"^\d{3,5}x\d{3,5}$", size):
                 return self._json({"ok": False, "error": "неверный размер"})
-            rc, out, err = run(["xrandr", "-s", size], timeout=20, env=env2)
+            rc, out, err = run(["xrandr", "-s", size], timeout=20, env=x_env())
             if rc == 0:
                 try:
                     with open("/etc/tactos-display", "w") as f:
