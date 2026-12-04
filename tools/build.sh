@@ -137,9 +137,15 @@ fi
 # на месте, шрифт для процентов установлен (Plymouth рисует текст через
 # label-freetype, и без шрифта молча остаётся без надписей).
 if [ -f "$CHROOT/usr/bin/plymouth" ]; then
+  # logo.png и кольцо — то, из чего скрипт рисует заставку. Раньше
+  # проверялись кадры frames/, которых скрипт больше не использует:
+  # отсутствие настоящих картинок проходило проверку незамеченным,
+  # и Plymouth показывал стандартную тему.
   for f in usr/share/plymouth/themes/tactos/tactos.plymouth \
            usr/share/plymouth/themes/tactos/tactos.script \
-           usr/share/plymouth/themes/tactos/frames/frame-24.png \
+           usr/share/plymouth/themes/tactos/logo.png \
+           usr/share/plymouth/themes/tactos/ring-track.png \
+           usr/share/plymouth/themes/tactos/ring-fill-50.png \
            usr/share/fonts/plymouth/OpenSans-Regular.ttf; do
     if [ ! -e "$CHROOT/$f" ]; then
       echo "FATAL: заставка неполная — нет /$f" >&2

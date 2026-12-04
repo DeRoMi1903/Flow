@@ -627,6 +627,32 @@ body.kbd-open .win-body{ padding-bottom:230px }
   *{ animation-duration:.01ms !important; transition-duration:.01ms !important }
 }
 
+
+/* ===== плавающая панель ===== */
+#taskbar.floating{
+  left:12px; right:12px; bottom:10px;
+  border-radius:16px; border:1px solid var(--c-border-strong);
+  border-top:1px solid var(--c-border-strong);
+  box-shadow:0 16px 40px rgba(0,0,0,.32), 0 2px 8px rgba(0,0,0,.18);
+  /* Едет вниз изменением bottom, а не transform: transform превращал бы
+     панель в систему координат для потомков, и кнопка Пуск уезжала бы
+     из центра экрана. */
+  transition:bottom .22s cubic-bezier(.2,.8,.3,1), opacity .18s ease;
+}
+#taskbar.floating.hidden{
+  bottom:calc(-1 * var(--tb-h) - 18px);
+  opacity:0;
+  pointer-events:none;
+}
+#taskbar.floating.hidden.peek{
+  bottom:10px; opacity:1; pointer-events:auto;
+}
+
+/* индикатор сети в трее */
+.tray-net{display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px}
+.tray-net svg{width:18px; height:18px}
+.tray-net.off{opacity:.55}
+
 </style>
 </head>
 <body>
@@ -645,7 +671,7 @@ body.kbd-open .win-body{ padding-bottom:230px }
   <div class="tb-apps-wrap"><div id="tb-apps"></div></div>
   <div class="tb-right-wrap"><div class="tb-right">
     <button class="tb-tray" id="tray-qs" title="Быстрые настройки">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 9a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10.5 10.5 0 0 1 13 0"/><path d="M9 16a6 6 0 0 1 6 0"/><circle cx="12" cy="19" r=".8" fill="currentColor"/></svg>
+      <span id="tray-net" class="tray-net" title="Сеть"></span>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
       <div class="t-time"><span id="tb-time">--:--</span><span id="tb-date">--.--.----</span></div>
     </button>
@@ -816,6 +842,17 @@ body.kbd-open .win-body{ padding-bottom:230px }
   <div class="exp-main">
     <div class="exp-side" id="exp-side"></div>
     <div class="exp-files" id="exp-files"></div>
+  </div>
+</div>
+
+<div class="win" id="win-mail">
+  <div class="win-titlebar">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M3 6.5l9 6 9-6"/></svg>
+    <div class="wt">Почта</div>
+    <div class="wbtns"><button data-close="win-mail">×</button></div>
+  </div>
+  <div class="win-body" style="padding:0;overflow:hidden">
+    <iframe id="mail-frame" title="Почта" style="width:100%;height:100%;border:0;display:block"></iframe>
   </div>
 </div>
 
@@ -1157,8 +1194,10 @@ const APPS = {
   calc: {nm:'Калькулятор', ic:ic('calc',28), act:()=>openWin('win-calc')},
   notes: {nm:'Блокнот', ic:ic('notes',28), act:()=>{openWin('notes-win'); loadNotes();}},
   update: {nm:'Обновления', ic:ic('update',28), act:()=>{openSettings(); setTab('update'); runUpdate();}},
-  mail: {nm:'Почта', ic:ic('mail',28), act:()=>toast('Почта','Почтовый клиент появится после подключения учётной записи')},
-  store: {nm:'Магазин', ic:ic('store',28), act:()=>toast('Магазин','Установка программ — приложение «Установка программ» в меню Пуск')},
+  // Почта и Магазин раньше были пустышками: вместо приложения появлялось
+  // всплывающее сообщение с обещанием. Теперь за ними стоят настоящие окна.
+  mail:  {nm:'Почта',  ic:ic('mail',28),  act:()=>openWebApp('mail')},
+  store: {nm:'Магазин',ic:ic('store',28), act:()=>openWin('win-install')},
   image: {nm:'Фотографии', ic:ic('pic',28), act:()=>{openWin('win-files'); expGo(H('Pictures'));}},
   games: {nm:'Игры', ic:ic('game',28), act:()=>openGames()},
   browser: {nm:'Браузер', ic:ic('browser',28), act:()=>openBrowser()},
@@ -1223,6 +1262,16 @@ function openLazyWin(winId, frameId){
 function openSnip(){ openLazyWin('win-snip', 'snip-frame'); }
 function openMonitor(){ openLazyWin('win-monitor', 'monitor-frame'); }
 function openWeather(){ openLazyWin('win-weather', 'weather-frame'); }
+
+function openWebApp(which){
+  if (which === 'mail'){
+    const f = document.getElementById('mail-frame');
+    if (!f.dataset.done){ f.src = '/mail'; f.dataset.done = '1'; }
+    openWin('win-mail');
+    return;
+  }
+  openBrowser();
+}
 
 function openBrowser(){
   const f = document.getElementById('browser-frame');
@@ -2362,6 +2411,8 @@ function renderSettings(){
       <div class="set-section"><h3>Дисплей и звук</h3>
         ${row('sun','Яркость','Настройка подсветки экрана',
           `<input type="range" id="set-brg" min="5" max="100" value="80">`)}
+        ${row('monitor','Разрешение экрана','Текущий размер и доступные режимы',
+          `<select id="set-res" style="min-width:170px"><option>загрузка…</option></select>`)}
         ${row('vol','Громкость','Звук встроенных динамиков',
           `<input type="range" id="set-vol" min="0" max="100" value="60">`)}
         <div id="apply-row" style="display:flex; gap:8px; margin-top:4px">
@@ -2377,7 +2428,33 @@ function renderSettings(){
     $('#set-apply').addEventListener('click', ()=>{
       api('/api/brightness',{value:+sb.value});
       api('/api/volume',{value:+sv.value});
-      toast('Дисплей и звук','Настройки применены');
+      // Разрешение экрана: список берётся у X через xrandr. Раньше этой
+    // возможности не было — размер экрана задавался только драйвером.
+    const resSel = document.getElementById('set-res');
+    if (resSel){
+      api('/api/display').then(d => {
+        resSel.innerHTML = '';
+        if (!d || !d.ok || !d.modes || !d.modes.length){
+          resSel.innerHTML = '<option>недоступно</option>';
+          resSel.disabled = true;
+          return;
+        }
+        d.modes.forEach(m => {
+          const o = document.createElement('option');
+          o.value = m.size;
+          o.textContent = m.size + (m.hz ? ' · ' + Math.round(m.hz) + ' Гц' : '');
+          if (m.size === d.current) o.selected = true;
+          resSel.appendChild(o);
+        });
+        resSel.addEventListener('change', async () => {
+          const r = await api('/api/display/set', { size: resSel.value });
+          if (r && r.ok) toast('Разрешение', 'Экран теперь ' + resSel.value);
+          else toast('Разрешение', 'Не удалось переключить', true);
+        });
+      });
+    }
+
+    toast('Дисплей и звук','Настройки применены');
     });
     $('#set-shutdown').addEventListener('click', ()=>doPower('shutdown'));
     $('#set-reboot').addEventListener('click', ()=>doPower('reboot'));
@@ -2766,9 +2843,106 @@ $('#user-chip').addEventListener('click', async ()=>{
   toast('Учётная запись', 'Пользователь: ' + nm + ' · администратор');
 });
 
+
+/* ---------- индикатор сети ----------
+   Раньше здесь стояла одна неподвижная иконка Wi-Fi: было невозможно
+   понять, подключён ли провод, работает ли беспроводная сеть и есть ли
+   интернет вообще. Теперь иконка отражает настоящий тип подключения:
+   кабель, Wi-Fi или «нет сети», и при наведении показывает имя сети.
+--------------------------------------------------------------------------- */
+const NET_ICONS = {
+  wired:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="8" width="7" height="8" rx="1.6"/><rect x="14" y="8" width="7" height="8" rx="1.6"/><path d="M10 12h4"/></svg>',
+  wifi:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M6 12.5a10 10 0 0 1 12 0"/><path d="M9.4 16a5.5 5.5 0 0 1 5.2 0"/><circle cx="12" cy="19" r="1.1" fill="currentColor"/></svg>',
+  offline: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 3l18 18"/><path d="M8.6 15.6a5.5 5.5 0 0 1 6.8 0"/><path d="M5.2 12a10 10 0 0 1 4-2"/><path d="M14.8 10a10 10 0 0 1 4 2"/><path d="M2.5 8.5a15 15 0 0 1 4.3-2.4"/><path d="M12 4.5c3.4 0 6.6 1.4 9 4"/></svg>',
+};
+
+function renderNet(state){
+  const box = document.getElementById('tray-net');
+  if (!box) return;
+  const kind = !state || !state.net ? 'offline'
+             : (state.net_wireless ? 'wifi' : 'wired');
+  box.innerHTML = NET_ICONS[kind];
+  box.classList.toggle('off', kind === 'offline');
+  const name = (state && state.net_name) || '';
+  box.title = kind === 'offline'
+    ? 'Сеть не подключена'
+    : (kind === 'wifi' ? 'Wi-Fi: ' + name : 'Проводное: ' + name);
+}
+
+/* ---------- плавающая панель ----------
+   Панель отрывается от края: она «плавает» над рабочим столом, со
+   скруглениями и отступом, как в современных системах. Когда открыто
+   приложение на весь экран, панель уезжает вниз и возвращается, если
+   подвести курсор к нижнему краю (или коснуться его на сенсоре).
+--------------------------------------------------------------------------- */
+const Dock = (() => {
+  const bar = document.getElementById('taskbar');
+  if (!bar) return null;
+  let hidden = false;
+  let peekTimer = null;
+
+  function setFloating(){
+    bar.classList.add('floating');
+  }
+
+  function isFullscreenWin(){
+    const w = [...document.querySelectorAll('.win.on')];
+    return w.some(x => {
+      const r = x.getBoundingClientRect();
+      // окно считается полноэкранным, если занимает почти весь экран
+      return r.width >= window.innerWidth - 40 &&
+             r.height >= window.innerHeight - 90;
+    });
+  }
+
+  function update(){
+    const full = isFullscreenWin();
+    if (full && !hidden){
+      bar.classList.add('hidden');
+      hidden = true;
+    } else if (!full && hidden){
+      bar.classList.remove('hidden');
+      hidden = false;
+    }
+  }
+
+  // панель возвращается, если подвести курсор к нижнему краю экрана
+  document.addEventListener('pointermove', e => {
+    if (!hidden) return;
+    if (e.clientY >= window.innerHeight - 6){
+      bar.classList.add('peek');
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(() => {
+        if (isFullscreenWin()) bar.classList.remove('peek');
+      }, 2200);
+    }
+  });
+
+  // на сенсоре — касание нижней кромки
+  document.addEventListener('touchstart', e => {
+    if (!hidden) return;
+    const t = e.touches[0];
+    if (t && t.clientY >= window.innerHeight - 30){
+      bar.classList.add('peek');
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(() => {
+        if (isFullscreenWin()) bar.classList.remove('peek');
+      }, 2200);
+    }
+  }, { passive: true });
+
+  // следим, когда окна открываются, закрываются и меняют размер
+  new MutationObserver(update).observe(document.body, {
+    childList: true, subtree: true, attributes: true,
+    attributeFilter: ['class', 'style'] });
+  window.addEventListener('resize', update);
+  setFloating();
+  return { update };
+})();
 /* ---------- status polling ---------- */
 async function pollStatus(){
   const s = await api('/api/status');
+  renderNet(s);
   if (s && typeof s === 'object'){
     if (s.has_audio === false){
       // На машине без звукового устройства ползунок громкости — обман:

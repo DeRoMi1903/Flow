@@ -1,19 +1,20 @@
-# TactOS — загрузочная заставка (Plymouth, script-тема).
+# Flow — загрузочная заставка (Plymouth, script-тема).
 #
-# Чёрный фон, знак TactOS, полоса загрузки и проценты.
-# Кадры frame-01..frame-24 «печатают» знак и имя; после них логотип стоит
-# на месте, а полоса идёт по реальному ходу загрузки.
+# ПОЧЕМУ ПРЕЖНЯЯ ВЕРСИЯ НЕ РАБОТАЛА
 #
-# Используется ТОЛЬКО тот API, который есть в script.so (сверено с бинарником):
-#   Image(path), image.Scale(w, h), image.Crop(x, y, w, h),
-#   image.GetWidth() / image.GetHeight(),
-#   Image.Text(text, r, g, b, alpha, font, align),
-#   Sprite(image), sprite.SetImage / SetX / SetY / SetZ / SetOpacity /
-#   SetPosition, Window.GetWidth / GetHeight / GetX / GetY,
-#   Window.SetBackgroundTopColor / SetBackgroundBottomColor,
-#   Math.Min / Math.Max / Math.Int,
-#   Plymouth.SetRefreshFunction / SetBootProgressFunction / SetMessageFunction.
-# Масштабируем саму картинку, а прогресс делаем обрезкой заполнения.
+# Скрипт не выполнялся, и Plymouth молча показывал стандартную тему: вместо
+# логотипа с кольцом человек видел чужую заставку без прогресса. Причин три,
+# все — особенности языка script (сверено с официальной темой /usr/share/
+# plymouth/themes/script/script.script):
+#
+#   1) Image() возвращает объект, который нельзя положить в массив:
+#      frames[i] = img — массив хранит только числа и строки.
+#   2) Нельзя вызвать метод у результата функции: Image("x").Scale(...).
+#      Официальная тема делает так: obj.image = Image(...);
+#      затем obj.image = obj.image.Scale(...).
+#   3) Нет склейки строк, поэтому кадры кольца перечислены литералами.
+#
+# Правило простое: сначала присвоить в переменную, потом вызвать метод.
 
 Window.SetBackgroundTopColor(0.027, 0.043, 0.078);
 Window.SetBackgroundBottomColor(0.011, 0.016, 0.031);
@@ -21,172 +22,194 @@ Window.SetBackgroundBottomColor(0.011, 0.016, 0.031);
 screen_width = Window.GetWidth();
 screen_height = Window.GetHeight();
 
-# ---------------------------------------------------------------- геометрия
-# Всё привязано к центру, поэтому одинаково смотрится на 1024x768,
-# 1280x800 и 1920x1080.
-scale = Math.Min(screen_width / 1920.0, screen_height / 1200.0);
+# ---------------------------------------------------------------- масштаб
+scale_w = screen_width / 1920.0;
+scale_h = screen_height / 1200.0;
+scale = Math.Min(scale_w, scale_h);
 if (scale < 0.55) scale = 0.55;
 
-# ------------------------------------------------------------ кадры логотипа
-frames_count = 24;
-frame_index = 0;
-frames = [];
+# ---------------------------------------------------------------- логотип
+logo.image = Image("logo.png");
+logo_w = Math.Int(300 * scale);
+logo_h = Math.Int(300 * scale);
+logo.image = logo.image.Scale(logo_w, logo_h);
+logo.sprite = Sprite(logo.image);
+logo_x = screen_width / 2 - logo_w / 2;
+logo_y = screen_height / 2 - logo_h / 2 - Math.Int(150 * scale);
+logo.sprite.SetPosition(logo_x, logo_y, 10);
 
-# Имена кадров — литералами: в Plymouth-скрипте нет надёжного приведения
-# числа к строке, а кадров всего 24.
-frame_paths = [
-  "frames/frame-01.png", "frames/frame-02.png", "frames/frame-03.png",
-  "frames/frame-04.png", "frames/frame-05.png", "frames/frame-06.png",
-  "frames/frame-07.png", "frames/frame-08.png", "frames/frame-09.png",
-  "frames/frame-10.png", "frames/frame-11.png", "frames/frame-12.png",
-  "frames/frame-13.png", "frames/frame-14.png", "frames/frame-15.png",
-  "frames/frame-16.png", "frames/frame-17.png", "frames/frame-18.png",
-  "frames/frame-19.png", "frames/frame-20.png", "frames/frame-21.png",
-  "frames/frame-22.png", "frames/frame-23.png", "frames/frame-24.png"];
+# ---------------------------------------------------------------- кольцо
+ring_size = Math.Int(260 * scale);
+if (ring_size < 90) ring_size = 90;
 
-for (i = 0; i < frames_count; i++)
-  {
-    img = Image(frame_paths[i]);
-    frames[i] = img.Scale(Math.Int(img.GetWidth() * scale),
-                          Math.Int(img.GetHeight() * scale));
-  }
+ring_x = screen_width / 2 - ring_size / 2;
+ring_y = screen_height / 2 + Math.Int(190 * scale) - ring_size / 2;
 
-logo_image = frames[0];
-logo_sprite = Sprite(logo_image);
-logo_sprite.SetPosition(
-    Math.Int(screen_width / 2 - logo_image.GetWidth() / 2),
-    Math.Int(screen_height / 2 - logo_image.GetHeight() / 2 - 40 * scale), 10);
+track.image = Image("ring-track.png");
+track.image = track.image.Scale(ring_size, ring_size);
+track.sprite = Sprite(track.image);
+track.sprite.SetPosition(ring_x, ring_y, 5);
 
-ring_names = [
-  "ring-fill-00.png", "ring-fill-01.png", "ring-fill-02.png", "ring-fill-03.png", "ring-fill-04.png", "ring-fill-05.png", "ring-fill-06.png", "ring-fill-07.png", "ring-fill-08.png", "ring-fill-09.png",
-  "ring-fill-10.png", "ring-fill-11.png", "ring-fill-12.png", "ring-fill-13.png", "ring-fill-14.png", "ring-fill-15.png", "ring-fill-16.png", "ring-fill-17.png", "ring-fill-18.png", "ring-fill-19.png",
-  "ring-fill-20.png", "ring-fill-21.png", "ring-fill-22.png", "ring-fill-23.png", "ring-fill-24.png", "ring-fill-25.png", "ring-fill-26.png", "ring-fill-27.png", "ring-fill-28.png", "ring-fill-29.png",
-  "ring-fill-30.png", "ring-fill-31.png", "ring-fill-32.png", "ring-fill-33.png", "ring-fill-34.png", "ring-fill-35.png", "ring-fill-36.png", "ring-fill-37.png", "ring-fill-38.png", "ring-fill-39.png",
-  "ring-fill-40.png", "ring-fill-41.png", "ring-fill-42.png", "ring-fill-43.png", "ring-fill-44.png", "ring-fill-45.png", "ring-fill-46.png", "ring-fill-47.png", "ring-fill-48.png", "ring-fill-49.png",
-  "ring-fill-50.png", "ring-fill-51.png", "ring-fill-52.png", "ring-fill-53.png", "ring-fill-54.png", "ring-fill-55.png", "ring-fill-56.png", "ring-fill-57.png", "ring-fill-58.png", "ring-fill-59.png",
-  "ring-fill-60.png", "ring-fill-61.png", "ring-fill-62.png", "ring-fill-63.png", "ring-fill-64.png", "ring-fill-65.png", "ring-fill-66.png", "ring-fill-67.png", "ring-fill-68.png", "ring-fill-69.png",
-  "ring-fill-70.png", "ring-fill-71.png", "ring-fill-72.png", "ring-fill-73.png", "ring-fill-74.png", "ring-fill-75.png", "ring-fill-76.png", "ring-fill-77.png", "ring-fill-78.png", "ring-fill-79.png",
-  "ring-fill-80.png", "ring-fill-81.png", "ring-fill-82.png", "ring-fill-83.png", "ring-fill-84.png", "ring-fill-85.png", "ring-fill-86.png", "ring-fill-87.png", "ring-fill-88.png", "ring-fill-89.png",
-  "ring-fill-90.png", "ring-fill-91.png", "ring-fill-92.png", "ring-fill-93.png", "ring-fill-94.png", "ring-fill-95.png", "ring-fill-96.png", "ring-fill-97.png", "ring-fill-98.png", "ring-fill-99.png",
-  "ring-fill-100.png"];
+fill.image = Image("ring-fill-00.png");
+fill.image = fill.image.Scale(ring_size, ring_size);
+fill.sprite = Sprite(fill.image);
+fill.sprite.SetPosition(ring_x, ring_y, 6);
 
-# ------------------------------------------------------------ кольцо прогресса
-# Было: горизонтальная полоса и под ней «37 %» цифрами. Проценты на заставке
-# бессмысленны — они не соответствуют ни времени, ни работе, только путают.
-# Теперь кольцо, как на экране установки: тот же язык, тот же вид.
-#
-# Кольцо рисуется спрайтами-сегментами: в Plymouth-скрипте нет произвольной
-# векторной графики, но есть SetImage и поворот сегмента вокруг центра.
-ring_d = Math.Int(260 * scale);            # диаметр кольца
-if (ring_d < 90) ring_d = 90;
-ring_lw = Math.Int(10 * scale);            # толщина
-if (ring_lw < 5) ring_lw = 5;
-ring_cx = Math.Int(screen_width / 2);
-ring_cy = Math.Int(screen_height / 2 + 190 * scale);
-
-# фон кольца — одна картинка
-track_img = Image("ring-track.png");
-track_img = track_img.Scale(ring_d, ring_d);
-track_sprite = Sprite(track_img);
-track_sprite.SetPosition(ring_cx - Math.Int(ring_d / 2),
-                         ring_cy - Math.Int(ring_d / 2), 5);
-
-# заполнение — сегмент, который «растёт»: 100 кадров, как у процентов раньше
-ring_imgs = [];
-for (i = 0; i <= 100; i++)
-  {
-    img = Image(ring_names[i]);
-    ring_imgs[i] = img.Scale(ring_d, ring_d);
-  }
-
-ring_sprite = Sprite(ring_imgs[0]);
-ring_sprite.SetPosition(ring_cx - Math.Int(ring_d / 2),
-                        ring_cy - Math.Int(ring_d / 2), 6);
-
-# ------------------------------------------------------------ состояние
-#
-# ПОЧЕМУ КОЛЬЦА НЕ БЫЛО ВИДНО
-#
-# Кольцо рисовалось по прогрессу, который присылает Plymouth.BootProgress.
-# Но Debian не обновляет его: шина прогресса при загрузке остаётся нулевой,
-# и функция on_boot_progress ни разу не вызывается с осмысленным числом.
-# В итоге кольцо стояло на кадре ring-fill-00.png — пустой круг, то есть
-# его попросту не было видно. Человек видел лого и пустоту под ним.
-#
-# Теперь кольцо движется по времени: заставка всё равно видна лишь пока
-# система грузится, а честного прогресса в этот момент взять неоткуда.
-# Движение — самый правдивый сигнал «я работаю»: оно не обещает процентов.
-#
-# За 40 секунд кольцо проходит почти полный круг и останавливается на 96%,
-# чтобы не соврать «всё готово» раньше времени.
-boot_percent = 0;      # если система всё же пришлёт прогресс — учтём его
-shown_percent = 0;
+# ---------------------------------------------------------------- состояние
+tick = 0;
+shown = 0;
 last_shown = -1;
-tick = 0;              # счётчик кадров обновления (~50 в секунду)
+boot_percent = 0;
 
 fun on_boot_progress(percent, duration)
   {
-    # приходит редко или не приходит вовсе — не полагаемся на него
     if (percent > boot_percent) boot_percent = percent;
   }
 
 Plymouth.SetBootProgressFunction(on_boot_progress);
 
+# ---------------------------------------------------------------- кадр кольца
+# Чётных кадров достаточно: 2% за шаг при 50 обновлениях в секунду незаметны,
+# а условий вдвое меньше.
+fun set_frame(idx)
+  {
+    if (idx == 0) frame.img = Image("ring-fill-00.png");
+    if (idx == 0) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 2) frame.img = Image("ring-fill-02.png");
+    if (idx == 2) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 4) frame.img = Image("ring-fill-04.png");
+    if (idx == 4) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 6) frame.img = Image("ring-fill-06.png");
+    if (idx == 6) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 8) frame.img = Image("ring-fill-08.png");
+    if (idx == 8) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 10) frame.img = Image("ring-fill-10.png");
+    if (idx == 10) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 12) frame.img = Image("ring-fill-12.png");
+    if (idx == 12) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 14) frame.img = Image("ring-fill-14.png");
+    if (idx == 14) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 16) frame.img = Image("ring-fill-16.png");
+    if (idx == 16) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 18) frame.img = Image("ring-fill-18.png");
+    if (idx == 18) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 20) frame.img = Image("ring-fill-20.png");
+    if (idx == 20) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 22) frame.img = Image("ring-fill-22.png");
+    if (idx == 22) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 24) frame.img = Image("ring-fill-24.png");
+    if (idx == 24) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 26) frame.img = Image("ring-fill-26.png");
+    if (idx == 26) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 28) frame.img = Image("ring-fill-28.png");
+    if (idx == 28) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 30) frame.img = Image("ring-fill-30.png");
+    if (idx == 30) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 32) frame.img = Image("ring-fill-32.png");
+    if (idx == 32) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 34) frame.img = Image("ring-fill-34.png");
+    if (idx == 34) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 36) frame.img = Image("ring-fill-36.png");
+    if (idx == 36) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 38) frame.img = Image("ring-fill-38.png");
+    if (idx == 38) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 40) frame.img = Image("ring-fill-40.png");
+    if (idx == 40) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 42) frame.img = Image("ring-fill-42.png");
+    if (idx == 42) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 44) frame.img = Image("ring-fill-44.png");
+    if (idx == 44) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 46) frame.img = Image("ring-fill-46.png");
+    if (idx == 46) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 48) frame.img = Image("ring-fill-48.png");
+    if (idx == 48) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 50) frame.img = Image("ring-fill-50.png");
+    if (idx == 50) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 52) frame.img = Image("ring-fill-52.png");
+    if (idx == 52) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 54) frame.img = Image("ring-fill-54.png");
+    if (idx == 54) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 56) frame.img = Image("ring-fill-56.png");
+    if (idx == 56) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 58) frame.img = Image("ring-fill-58.png");
+    if (idx == 58) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 60) frame.img = Image("ring-fill-60.png");
+    if (idx == 60) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 62) frame.img = Image("ring-fill-62.png");
+    if (idx == 62) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 64) frame.img = Image("ring-fill-64.png");
+    if (idx == 64) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 66) frame.img = Image("ring-fill-66.png");
+    if (idx == 66) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 68) frame.img = Image("ring-fill-68.png");
+    if (idx == 68) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 70) frame.img = Image("ring-fill-70.png");
+    if (idx == 70) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 72) frame.img = Image("ring-fill-72.png");
+    if (idx == 72) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 74) frame.img = Image("ring-fill-74.png");
+    if (idx == 74) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 76) frame.img = Image("ring-fill-76.png");
+    if (idx == 76) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 78) frame.img = Image("ring-fill-78.png");
+    if (idx == 78) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 80) frame.img = Image("ring-fill-80.png");
+    if (idx == 80) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 82) frame.img = Image("ring-fill-82.png");
+    if (idx == 82) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 84) frame.img = Image("ring-fill-84.png");
+    if (idx == 84) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 86) frame.img = Image("ring-fill-86.png");
+    if (idx == 86) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 88) frame.img = Image("ring-fill-88.png");
+    if (idx == 88) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 90) frame.img = Image("ring-fill-90.png");
+    if (idx == 90) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 92) frame.img = Image("ring-fill-92.png");
+    if (idx == 92) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 94) frame.img = Image("ring-fill-94.png");
+    if (idx == 94) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 96) frame.img = Image("ring-fill-96.png");
+    if (idx == 96) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 98) frame.img = Image("ring-fill-98.png");
+    if (idx == 98) fill.image = frame.img.Scale(ring_size, ring_size);
+    if (idx == 100) frame.img = Image("ring-fill-100.png");
+    if (idx == 100) fill.image = frame.img.Scale(ring_size, ring_size);
+  }
+
+# ---------------------------------------------------------------- обновление
 fun on_refresh()
   {
-    # кадры анимации логотипа — по одному за кадр обновления
-    if (frame_index < frames_count)
-      {
-        logo_sprite.SetImage(frames[frame_index]);
-        frame_index++;
-      }
+    tick = tick + 1;
 
-    tick++;
-
-    # --- время: доля кольца растёт линейно, но не доходит до конца.
-    # 40 секунд × ~50 кадров = 2000 кадров; 96 / 2000 = 0.048.
-    # Только умножение: деление в языке Plymouth может быть целочисленным.
+    # Кольцо идёт по времени: Debian не обновляет шину прогресса Plymouth,
+    # поэтому время — единственный доступный сигнал. 40 с × ~50 кадров =
+    # 2000 кадров, шаг 96/2000.
     by_time = tick * 0.048;
     if (by_time > 96) by_time = 96;
 
-    # --- если прогресс всё-таки пришёл, берём максимум из двух
     from_boot = boot_percent * 100;
     target = by_time;
     if (from_boot > target) target = from_boot;
 
-    # мягкое догоняние: без рывков
-    if (target > shown_percent)
-      shown_percent += (target - shown_percent) * 0.12;
+    if (target > shown)
+      {
+        shown = shown + (target - shown) * 0.12;
+      }
     else
-      shown_percent = target;
+      {
+        shown = target;
+      }
 
-    if (shown_percent > 100) shown_percent = 100;
+    if (shown > 100) shown = 100;
 
-    rounded = Math.Int(shown_percent);
-    if (rounded == last_shown) return;
-    last_shown = rounded;
-
-    ring_sprite.SetImage(ring_imgs[rounded]);
+    rounded = Math.Int(shown);
+    if (rounded != last_shown)
+      {
+        last_shown = rounded;
+        set_frame(rounded);
+        fill.sprite.SetImage(fill.image);
+      }
   }
 
 Plymouth.SetRefreshFunction(on_refresh);
-
-# ------------------------------------------------------------ сообщения системы
-fun on_message(text)
-  {
-    if (!text) return;
-    msg = Image.Text(text, 1, 0.38, 0.50, 0.64, "Open Sans 16");
-    status_sprite.SetImage(msg);
-    status_sprite.SetX(Math.Int(screen_width / 2 - msg.GetWidth() / 2));
-  }
-
-Plymouth.SetMessageFunction(on_message);
-
-fun on_progress_message(text)
-  {
-    on_message(text);
-  }
-
-fun on_root_mounted()
-  {
-  }

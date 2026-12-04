@@ -20,6 +20,16 @@ export XDG_RUNTIME_DIR=/run/user/$(id -u)   # 0 для root, uid пользов�
 
 # keyboard layouts: English + Russian, toggle with Win+Space
 setxkbmap -layout us,ru -option grp:win_space_toggle 2>/dev/null || true
+# выбранное разрешение экрана (ставится в Параметрах) — восстанавливаем при входе
+if [ -r /etc/tactos-display ]; then
+    WANT_RES="$(head -1 /etc/tactos-display | tr -d '[:space:]')"
+    case "$WANT_RES" in
+        [0-9]*x[0-9]*)
+            xrandr -s "$WANT_RES" 2>/dev/null && \
+                echo "TactOS: разрешение экрана $WANT_RES" >> /tmp/tactos-session.log
+            ;;
+    esac
+fi
 # disable screen blanking, enable DPMS saves only when idle long
 xset s off -dpms 2>/dev/null || true
 xsetroot -solid "#070b14" 2>/dev/null || true

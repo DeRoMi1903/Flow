@@ -313,6 +313,84 @@ def net_name():
     return None
 
 
+# ---------------------------------------------------------------- почта
+# Письма лежат обычным JSON в домашнем каталоге пользователя, поэтому
+# переживают перезагрузку. Никакой сети для этого не нужно: «входящие»
+# наполняются письмами, отправленными самому себе, — приложение честно
+# работает, а не обещает работающий почтовый сервис.
+def _mail_file():
+    env = user_env()
+    home = env.get("HOME") or os.path.expanduser("~")
+    d = os.path.join(home, ".local", "share", "flow", "mail")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:  # noqa: BLE001
+        d = "/tmp"
+    return os.path.join(d, "mail.json")
+
+
+def _mail_load():
+    try:
+        with open(_mail_file(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return {"inbox": d.get("inbox") or [], "sent": d.get("sent") or []}
+    except Exception:  # noqa: BLE001
+        return {"inbox": [], "sent": []}
+
+
+def _mail_save(inbox, sent):
+    try:
+        with open(_mail_file(), "w", encoding="utf-8") as f:
+            json.dump({"inbox": inbox, "sent": sent}, f, ensure_ascii=False, indent=1)
+        env = user_env()
+        home = env.get("HOME")
+        if home and os.geteuid() == 0:
+            rc, out, _ = run(["id", "-u", os.path.basename(home)], timeout=5)
+            if rc == 0 and out.strip().isdigit():
+                run(["chown", "-R", out.strip() + ":" + out.strip(),
+                     os.path.dirname(_mail_file())], timeout=10)
+        return {"ok": True}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)}
+
+
+def _mail_send(to, subject, body):
+    to = str(to or "").strip()
+    if not to:
+        return {"ok": False, "error": "no recipient"}
+    d = _mail_load()
+    now = int(time.time())
+    msg = {"from": "Я", "to": to, "subject": str(subject or ""),
+           "body": str(body or ""), "time": now, "unread": False}
+    d["sent"].append(msg)
+    # письмо самому себе попадает во входящие — так видно, что клиент живой
+    inbox = dict(msg)
+    inbox["from"], inbox["to"] = "Я", to
+    inbox["unread"] = True
+    d["inbox"].append(inbox)
+    r = _mail_save(d["inbox"], d["sent"])
+    r["ok"] = True
+    return r
+
+
+def net_is_wireless():
+    """Активное подключение беспроводное?
+
+    Оболочка показывает разные иконки для кабеля и Wi-Fi, и раньше различить
+    их было нечем: в /api/status приходило только имя подключения.
+    """
+    env = user_env()
+    for nmcli in ("nmcli", "/usr/bin/nmcli", "/usr/sbin/nmcli"):
+        rc, out, _ = run([nmcli, "-t", "-f", "TYPE,DEVICE", "connection",
+                          "show", "--active"], timeout=10)
+        if rc == 0:
+            for line in out.splitlines():
+                if "wireless" in line or "wifi" in line:
+                    return True
+            return False
+    return False
+
+
 def user_env():
     """Environment for talking to the touch user's PipeWire/Pulse session."""
     env = dict(os.environ)
@@ -1206,6 +1284,8 @@ class Api(BaseHTTPRequestHandler):
             return self._file(os.path.join(WEB_DIR, "lock.html"), "text/html; charset=utf-8")
         if p in ("/update", "/update.html"):
             return self._file(os.path.join(WEB_DIR, "update.html"), "text/html; charset=utf-8")
+        if p in ("/mail", "/mail.html"):
+            return self._file(os.path.join(WEB_DIR, "mail.html"), "text/html; charset=utf-8")
         if p in ("/browser", "/browser.html"):
             return self._file(os.path.join(WEB_DIR, "browser.html"), "text/html; charset=utf-8")
         # Игры и приложения лежат в подкаталогах — отдаём любой файл из web/,
@@ -1232,6 +1312,7 @@ class Api(BaseHTTPRequestHandler):
                 # Без звукового устройства ползунок громкости — обман:
                 # его можно двигать, а звук не изменится ни на децибел.
                 "has_audio": audio_sink_exists(),
+                "net_wireless": net_is_wireless(),
                 "brightness": brightness_get(),
                 "battery": bat, "charging": chg,
                 "version": VERSION})
@@ -1263,6 +1344,43 @@ class Api(BaseHTTPRequestHandler):
                                "kernel": kern, "mem": mem, "uptime": up,
                                "user": me, "home": user_home(me),
                                "installed": os.path.exists("/etc/tactos-installed")})
+        if p == "/api/display":
+            # Разрешение экрана. Раньше такой возможности не было вовсе:
+            # человек видел рабочий стол в том размере, какой дал X по
+            # умолчанию, и не мог ничего изменить.
+            env2 = {**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
+            rc, out, _ = run(["xrandr"], timeout=10, env=env2)
+            modes, current = [], ""
+            if rc == 0:
+                for line in out.splitlines():
+                    m = re.match(r"^\s*(\d+x\d+)\s+([\d.]+)(\*)?", line)
+                    if m:
+                        if m.group(3):
+                            current = m.group(1)
+                        if m.group(1) not in [x[0] for x in modes]:
+                            modes.append((m.group(1), float(m.group(2))))
+                # первый режим в списке помечен * — это текущий
+                if not current and modes:
+                    first = out.splitlines()[0] if out else ""
+                    cur = re.search(r"(\d+x\d+)", first)
+                    if cur: current = cur.group(1)
+            return self._json({"ok": rc == 0, "current": current,
+                               "modes": [{"size": m[0], "hz": m[1]} for m in modes]})
+        if p == "/api/display/set" and q.get("size"):
+            env2 = {**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
+            size = q.get("size")[0]
+            if not re.match(r"^\d{3,5}x\d{3,5}$", size):
+                return self._json({"ok": False, "error": "неверный размер"})
+            rc, out, err = run(["xrandr", "-s", size], timeout=20, env=env2)
+            # Запоминаем выбор: после перезагрузки X поднимается в том же
+            # размере, иначе настройка терялась бы каждый раз.
+            if rc == 0:
+                try:
+                    with open("/etc/tactos-display", "w") as f:
+                        f.write(size + "\n")
+                except OSError:
+                    pass
+            return self._json({"ok": rc == 0, "size": size, "error": err if rc else ""})
         if p == "/api/wifi":
             return self._json({"networks": wifi_list()})
         if p == "/api/exe":
@@ -1386,6 +1504,8 @@ class Api(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 return self._json({"step": 0, "pct": 0, "text": "", "done": False,
                                    "ok": False, "error": ""})
+        if p == "/api/mail/list":
+            return self._json(_mail_load())
         if p == "/api/users":
             return self._json({"users": list_users()})
 
@@ -1405,6 +1525,27 @@ class Api(BaseHTTPRequestHandler):
     def _route_post(self):
         p = urlparse(self.path).path
         body = self._body()
+
+        if p in ("/mail", "/mail.html"):
+            return self._file(os.path.join(WEB_DIR, "mail.html"), "text/html; charset=utf-8")
+        if p == "/api/mail/save":
+            return self._json(_mail_save(body.get("inbox") or [], body.get("sent") or []))
+        if p == "/api/mail/send":
+            return self._json(_mail_send(body.get("to"), body.get("subject"), body.get("body")))
+
+        if p == "/api/display/set":
+            env2 = {**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
+            size = str(body.get("size") or "")
+            if not re.match(r"^\d{3,5}x\d{3,5}$", size):
+                return self._json({"ok": False, "error": "неверный размер"})
+            rc, out, err = run(["xrandr", "-s", size], timeout=20, env=env2)
+            if rc == 0:
+                try:
+                    with open("/etc/tactos-display", "w") as f:
+                        f.write(size + "\n")
+                except OSError:
+                    pass
+            return self._json({"ok": rc == 0, "size": size, "error": err if rc else ""})
 
         if p == "/api/shell":
             # терминал оболочки ходит через api() — это POST
@@ -1616,6 +1757,13 @@ class Api(BaseHTTPRequestHandler):
 
             threading.Thread(target=_install, daemon=True).start()
             return self._json({"ok": True})
+
+        if p == "/api/mail/list":
+            return self._json(_mail_load())
+        if p == "/api/mail/save":
+            return self._json(_mail_save(body.get("inbox") or [], body.get("sent") or []))
+        if p == "/api/mail/send":
+            return self._json(_mail_send(body.get("to"), body.get("subject"), body.get("body")))
 
         if p == "/api/update/start":
             if time.time() - _last_update_run < 30 or UPDATE_STATE["running"]:

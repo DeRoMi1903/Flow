@@ -402,6 +402,48 @@ if [ -e /usr/lib/systemd/system-generators/live-config-getty-generator ]; then
 fi
 for d in /run/live/rootfs/home/* ; do :; done 2>/dev/null || true
 
+# ---------------------------------------------------------------- сеть
+# NetworkManager управляет всеми интерфейсами. Явная настройка нужна
+# потому, что без неё в некоторых сборках NM считает проводной интерфейс
+# «неуправляемым» (managed=false) и не поднимает DHCP — сеть есть на уровне
+# ядра, а в системе её будто нет. Именно так выглядело «интернет не работает
+# вообще» на виртуальной машине.
+mkdir -p /etc/NetworkManager/conf.d
+cat > /etc/NetworkManager/conf.d/99-flow.conf <<'NMCONF'
+[main]
+# Считать интерфейсы управляемыми, даже если их нет в /etc/network/interfaces
+plugins=keyfile
+dhcp=internal
+
+[ifupdown]
+managed=true
+
+[device]
+# Wi-Fi без явного указания бэкенда молча не сканирует сети
+wifi.backend=wpa_supplicant
+NMCONF
+
+# Отдельно: автоподключение проводного интерфейса. Без этого NM видит
+# eth0, но не создаёт профиль, и адрес по DHCP не запрашивается.
+mkdir -p /etc/NetworkManager/system-connections
+cat > /etc/NetworkManager/system-connections/flow-wired.nmconnection <<'WIRED'
+[connection]
+id=flow-wired
+type=ethernet
+autoconnect=true
+autoconnect-priority=100
+
+[ipv4]
+method=auto
+
+[ipv6]
+method=auto
+
+[ethernet]
+WIRED
+chmod 600 /etc/NetworkManager/system-connections/flow-wired.nmconnection
+chown root:root /etc/NetworkManager/system-connections/flow-wired.nmconnection
+
 systemctl enable NetworkManager >/dev/null 2>&1 || true
 # Ждать сеть на загрузке не нужно: без адаптера systemd-networkd-wait-online
 # и NetworkManager-wait-online держат загрузку до таймаута. Система должна
