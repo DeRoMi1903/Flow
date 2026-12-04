@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Студия</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161d27;--line:#26303d;--fg:#e8eef7;--dim:#8296ad}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--fg);
+    font-family:system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+  .app{height:100%;display:flex;flex-direction:column;gap:10px;padding:12px}
+  .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .btn{background:#243044;color:var(--fg);border:0;border-radius:10px;padding:10px 16px;
+    font:inherit;font-size:14px;cursor:pointer;min-height:44px}
+  .btn:hover{background:#2d3d54}
+  .btn.go{background:#16a34a;color:#fff;font-weight:600}
+  .btn.go.on{background:#dc2626}
+  .btn.ghost{background:#1c2532}
+  .info{color:var(--dim);font-size:13px;margin-left:auto}
+  .grid{flex:1;overflow:auto;display:grid;gap:6px;align-content:start}
+  .row{display:grid;grid-template-columns:78px repeat(16,1fr);gap:6px;align-items:center}
+  .lbl{font-size:12px;color:var(--dim);text-align:right;padding-right:6px;white-space:nowrap;overflow:hidden}
+  .cell{height:34px;border-radius:7px;background:#1b2431;border:1px solid #222c3a;cursor:pointer;
+    transition:background .08s,transform .06s;touch-action:manipulation}
+  .cell:hover{background:#223041}
+  .cell.on{background:var(--c,#3b82f6);border-color:transparent}
+  .cell.beat{border-left:2px solid #33445c}
+  .cell.playing{box-shadow:0 0 0 2px rgba(255,255,255,.35) inset}
+  input[type=range]{width:120px}
+  @media (max-width:760px){
+    .row{grid-template-columns:58px repeat(16,1fr)}
+    .cell{height:30px}
+    .lbl{font-size:11px}
+    .info{display:none}
+  }
+</style></head>
+<body>
+<div class="app">
+  <div class="top">
+    <button class="btn go" id="play">▶ Играть</button>
+    <button class="btn ghost" id="clear">Очистить</button>
+    <button class="btn ghost" id="demo">Пример</button>
+    <label style="display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px">
+      Темп <input type="range" id="bpm" min="60" max="180" value="110">
+      <b id="bpmv" style="color:var(--fg)">110</b>
+    </label>
+    <div class="info">Касайтесь клеток — звук синтезируется на месте</div>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+<script>
+/* Студия: восемь инструментов × шестнадцать шагов. Звук синтезируется
+   Web Audio прямо в браузере — никаких файлов и сети не нужно, поэтому
+   работает и на живой системе, и на машине без подключения. */
+const ROWS = [
+  { nm:'Бочка',  type:'kick',  c:'#ef4444' },
+  { nm:'Малый',  type:'snare', c:'#f97316' },
+  { nm:'Хэт',    type:'hat',   c:'#eab308' },
+  { nm:'Открытый',type:'ohat', c:'#84cc16' },
+  { nm:'Том',    type:'tom',   c:'#22c55e' },
+  { nm:'Клэп',   type:'clap',  c:'#06b6d4' },
+  { nm:'Бас',    type:'bass',  c:'#6366f1' },
+  { nm:'Лид',    type:'lead',  c:'#d946ef' },
+];
+const STEPS = 16;
+let grid = ROWS.map(() => Array(STEPS).fill(false));
+let playing = false;
+let current = 0;
+let timer = null;
+let bpm = 110;
+let ctx = null;
+
+const gridEl = document.getElementById('grid');
+
+function build(){
+  gridEl.innerHTML = '';
+  ROWS.forEach((row, r) => {
+    const d = document.createElement('div');
+    d.className = 'row';
+    const l = document.createElement('div');
+    l.className = 'lbl';
+    l.textContent = row.nm;
+    d.appendChild(l);
+    for (let s = 0; s < STEPS; s++){
+      const c = document.createElement('button');
+      c.className = 'cell' + (s % 4 === 0 ? ' beat' : '');
+      c.dataset.r = r; c.dataset.s = s;
+      c.style.setProperty('--c', row.c);
+      c.addEventListener('click', () => {
+        grid[r][s] = !grid[r][s];
+        c.classList.toggle('on', grid[r][s]);
+        if (grid[r][s] && !playing) hit(r);   // отклик сразу, без запуска
+      });
+      d.appendChild(c);
+    }
+    gridEl.appendChild(d);
+  });
+}
+
+/* ── синтез ── */
+function audio(){
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+
+function env(g, t, a, d, peak){
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + a + d);
+}
+
+function hit(r){
+  const a = audio();
+  const t = a.currentTime;
+  const type = ROWS[r].type;
+
+  if (type === 'kick'){
+    const o = a.createOscillator(), g = a.createGain();
+    o.frequency.setValueAtTime(150, t);
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    env(g, t, 0.005, 0.22, 0.9);
+    o.connect(g).connect(a.destination);
+    o.start(t); o.stop(t + 0.3);
+  }
+  else if (type === 'snare' || type === 'clap'){
+    const len = type === 'clap' ? 0.12 : 0.16;
+    const buf = a.createBuffer(1, a.sampleRate * len, a.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random()*2-1) * (1 - i/d.length);
+    const src = a.createBufferSource(); src.buffer = buf;
+    const f = a.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = type === 'clap' ? 1100 : 800;
+    const g = a.createGain(); env(g, t, 0.002, len, 0.55);
+    src.connect(f).connect(g).connect(a.destination);
+    src.start(t);
+    if (type === 'snare'){
+      const o = a.createOscillator(), g2 = a.createGain();
+      o.type = 'triangle'; o.frequency.value = 190;
+      env(g2, t, 0.002, 0.1, 0.3);
+      o.connect(g2).connect(a.destination);
+      o.start(t); o.stop(t + 0.15);
+    }
+  }
+  else if (type === 'hat' || type === 'ohat'){
+    const len = type === 'ohat' ? 0.28 : 0.05;
+    const buf = a.createBuffer(1, a.sampleRate * len, a.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random()*2-1) * (1 - i/d.length);
+    const src = a.createBufferSource(); src.buffer = buf;
+    const f = a.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 7000;
+    const g = a.createGain(); env(g, t, 0.001, len, 0.28);
+    src.connect(f).connect(g).connect(a.destination);
+    src.start(t);
+  }
+  else if (type === 'tom'){
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(320, t);
+    o.frequency.exponentialRampToValueAtTime(120, t + 0.18);
+    env(g, t, 0.004, 0.2, 0.6);
+    o.connect(g).connect(a.destination);
+    o.start(t); o.stop(t + 0.25);
+  }
+  else {  // bass / lead
+    const scale = [0, 3, 5, 7, 10, 12, 15, 19];
+    const step = current % 8;
+    const semi = scale[step % scale.length];
+    const base = type === 'bass' ? 55 : 220;
+    const freq = base * Math.pow(2, semi / 12);
+    const o = a.createOscillator(), g = a.createGain();
+    o.type = type === 'bass' ? 'sawtooth' : 'square';
+    o.frequency.value = freq;
+    const f = a.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = type === 'bass' ? 420 : 2600;
+    env(g, t, 0.01, type === 'bass' ? 0.26 : 0.18, type === 'bass' ? 0.42 : 0.16);
+    o.connect(f).connect(g).connect(a.destination);
+    o.start(t); o.stop(t + 0.35);
+  }
+}
+
+/* ── плеер ── */
+function tick(){
+  document.querySelectorAll('.cell.playing').forEach(c => c.classList.remove('playing'));
+  ROWS.forEach((row, r) => {
+    if (grid[r][current]){
+      hit(r);
+      const c = gridEl.querySelector('.cell[data-r="' + r + '"][data-s="' + current + '"]');
+      if (c) c.classList.add('playing');
+    }
+  });
+  current = (current + 1) % STEPS;
+}
+
+function start(){
+  audio();
+  playing = true; current = 0;
+  document.getElementById('play').textContent = '■ Стоп';
+  document.getElementById('play').classList.add('on');
+  const interval = (60 / bpm / 4) * 1000;   // 16-е доли
+  timer = setInterval(tick, interval);
+}
+
+function stop(){
+  playing = false;
+  clearInterval(timer); timer = null;
+  document.getElementById('play').textContent = '▶ Играть';
+  document.getElementById('play').classList.remove('on');
+  document.querySelectorAll('.cell.playing').forEach(c => c.classList.remove('playing'));
+}
+
+document.getElementById('play').addEventListener('click', () => playing ? stop() : start());
+document.getElementById('clear').addEventListener('click', () => {
+  grid = ROWS.map(() => Array(STEPS).fill(false));
+  document.querySelectorAll('.cell').forEach(c => c.classList.remove('on'));
+});
+document.getElementById('bpm').addEventListener('input', e => {
+  bpm = +e.target.value;
+  document.getElementById('bpmv').textContent = bpm;
+  if (playing){ stop(); start(); }        // новый темп сразу
+});
+
+const DEMO = [
+  [1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,1,0],   // бочка
+  [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,1],   // малый
+  [0,1,0,1, 0,1,0,1, 0,1,0,1, 0,1,1,0],   // хэт
+  [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0],
+  [0,0,0,1, 0,0,0,0, 0,0,0,1, 0,0,0,0],   // том
+  [0,0,1,0, 0,0,0,0, 0,0,1,0, 0,0,0,0],
+  [1,0,0,1, 0,0,1,0, 1,0,0,1, 0,0,1,0],   // бас
+  [0,0,0,0, 1,0,0,0, 0,0,0,0, 0,1,0,0],   // лид
+];
+document.getElementById('demo').addEventListener('click', () => {
+  grid = DEMO.map(r => r.map(Boolean));
+  document.querySelectorAll('.cell').forEach(c => {
+    c.classList.toggle('on', grid[+c.dataset.r][+c.dataset.s]);
+  });
+});
+
+build();
+</script>
+</body></html>

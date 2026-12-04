@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Рисование</title>
+<style>
+  :root{--bg:#11151c;--panel:#1a212b;--line:#2b3543;--fg:#e8eef7;--acc:#3b82f6}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--fg);
+    font-family:system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+  .app{height:100%;display:flex;flex-direction:column}
+  .bar{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--panel);
+    border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .bar .grp{display:flex;align-items:center;gap:6px;padding-right:10px;
+    border-right:1px solid var(--line)}
+  .bar .grp:last-child{border:0}
+  .sw{width:30px;height:30px;border-radius:9px;border:2px solid transparent;cursor:pointer}
+  .sw.on{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
+  .btn{background:#25303e;color:var(--fg);border:0;border-radius:9px;padding:8px 13px;
+    font:inherit;font-size:13px;cursor:pointer;min-height:38px}
+  .btn:hover{background:#2f3d4e}
+  .btn.on{background:var(--acc);color:#fff}
+  input[type=range]{width:96px}
+  input[type=color]{width:38px;height:32px;border:0;background:none;border-radius:8px}
+  canvas{flex:1;display:block;background:#fff;margin:10px;border-radius:12px;
+    box-shadow:0 10px 34px rgba(0,0,0,.4);touch-action:none;cursor:crosshair;
+    width:calc(100% - 20px);height:calc(100% - 20px)}
+  .hint{color:#7f8fa5;font-size:12px;margin-left:auto}
+  @media (max-width:760px){ .hint{display:none} .bar{gap:7px;padding:8px}
+    .btn{padding:7px 10px;font-size:12px} }
+</style></head>
+<body>
+<div class="app">
+  <div class="bar">
+    <div class="grp" id="colors"></div>
+    <div class="grp">
+      <input type="color" id="pick" value="#1d4ed8" title="Свой цвет">
+      <input type="range" id="size" min="1" max="48" value="6" title="Толщина кисти">
+    </div>
+    <div class="grp">
+      <button class="btn on" id="tool-brush">Кисть</button>
+      <button class="btn" id="tool-erase">Ластик</button>
+      <button class="btn" id="tool-line">Линия</button>
+    </div>
+    <div class="grp">
+      <button class="btn" id="undo">↶ Отменить</button>
+      <button class="btn" id="clear">Очистить</button>
+      <button class="btn" id="save">Сохранить</button>
+    </div>
+    <div class="hint">Рисуйте пальцем или мышью</div>
+  </div>
+  <canvas id="cv"></canvas>
+</div>
+<script>
+/* Рисование: кисть, ластик, линия, отмена, сохранение в Изображения.
+   Размер холста подгоняется под окно (и под плотность пикселей), потому
+   что картинка должна быть чёткой и на большом экране, и на маленьком.
+   Сохранение идёт через /api/upload — тот же путь, что у Экран-ножниц. */
+const CV = document.getElementById('cv');
+const X = CV.getContext('2d');
+const COLORS = ['#111827','#dc2626','#ea580c','#f59e0b','#16a34a','#0ea5e9','#1d4ed8','#7c3aed','#db2777','#ffffff'];
+
+let tool = 'brush';
+let color = '#1d4ed8';
+let size = 6;
+let drawing = false;
+let last = null;
+let lineStart = null;
+const history = [];          // снимки для отмены
+const MAX_HISTORY = 24;
+
+/* ── палитра ── */
+const colorsBox = document.getElementById('colors');
+COLORS.forEach((c, i) => {
+  const b = document.createElement('button');
+  b.className = 'sw' + (i === 6 ? ' on' : '');
+  b.style.background = c;
+  b.title = c;
+  b.addEventListener('click', () => {
+    color = c;
+    document.getElementById('pick').value = c;
+    document.querySelectorAll('.sw').forEach(s => s.classList.remove('on'));
+    b.classList.add('on');
+    if (tool === 'erase') setTool('brush');
+  });
+  colorsBox.appendChild(b);
+});
+document.getElementById('pick').addEventListener('input', e => {
+  color = e.target.value;
+  document.querySelectorAll('.sw').forEach(s => s.classList.remove('on'));
+  if (tool === 'erase') setTool('brush');
+});
+document.getElementById('size').addEventListener('input', e => { size = +e.target.value; });
+
+function setTool(t){
+  tool = t;
+  ['brush','erase','line'].forEach(k => {
+    document.getElementById('tool-' + k).classList.toggle('on', k === t);
+  });
+}
+document.getElementById('tool-brush').addEventListener('click', () => setTool('brush'));
+document.getElementById('tool-erase').addEventListener('click', () => setTool('erase'));
+document.getElementById('tool-line').addEventListener('click', () => setTool('line'));
+
+/* ── холст ── */
+function fit(){
+  const rect = CV.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const img = CV.width ? X.getImageData(0, 0, CV.width, CV.height) : null;
+  CV.width = Math.max(1, Math.round(rect.width * dpr));
+  CV.height = Math.max(1, Math.round(rect.height * dpr));
+  X.fillStyle = '#fff';
+  X.fillRect(0, 0, CV.width, CV.height);
+  // возвращаем нарисованное после изменения размера
+  if (img){
+    try { X.putImageData(img, 0, 0); } catch (e) {}
+  }
+  X.lineCap = 'round';
+  X.lineJoin = 'round';
+}
+
+function pushHistory(){
+  try {
+    history.push(X.getImageData(0, 0, CV.width, CV.height));
+    if (history.length > MAX_HISTORY) history.shift();
+  } catch (e) {}
+}
+
+function pos(e){
+  const r = CV.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) * (CV.width / r.width),
+    y: (e.clientY - r.top) * (CV.height / r.height)
+  };
+}
+
+function stroke(a, b){
+  X.strokeStyle = tool === 'erase' ? '#ffffff' : color;
+  const k = CV.width / CV.getBoundingClientRect().width;
+  X.lineWidth = size * k;
+  X.beginPath();
+  X.moveTo(a.x, a.y);
+  X.lineTo(b.x, b.y);
+  X.stroke();
+}
+
+CV.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  CV.setPointerCapture(e.pointerId);
+  drawing = true;
+  pushHistory();
+  last = pos(e);
+  lineStart = last;
+  if (tool !== 'line'){
+    // точка от одиночного касания
+    stroke(last, {x: last.x + 0.01, y: last.y + 0.01});
+  }
+});
+CV.addEventListener('pointermove', e => {
+  if (!drawing) return;
+  const p = pos(e);
+  if (tool === 'line') return;         // линию рисуем при отпускании
+  stroke(last, p);
+  last = p;
+});
+CV.addEventListener('pointerup', e => {
+  if (!drawing) return;
+  drawing = false;
+  const p = pos(e);
+  if (tool === 'line' && lineStart){
+    stroke(lineStart, p);
+  }
+  last = null; lineStart = null;
+});
+CV.addEventListener('pointercancel', () => { drawing = false; });
+
+/* ── кнопки ── */
+document.getElementById('undo').addEventListener('click', () => {
+  const img = history.pop();
+  if (img) X.putImageData(img, 0, 0);
+});
+document.getElementById('clear').addEventListener('click', () => {
+  pushHistory();
+  X.fillStyle = '#fff';
+  X.fillRect(0, 0, CV.width, CV.height);
+});
+document.getElementById('save').addEventListener('click', async () => {
+  const btn = document.getElementById('save');
+  btn.disabled = true; btn.textContent = 'Сохраняю…';
+  try {
+    const data = CV.toDataURL('image/png');
+    const d = new Date();
+    const name = 'рисунок-' + d.getFullYear() + '-' +
+      String(d.getMonth()+1).padStart(2,'0') + '-' +
+      String(d.getDate()).padStart(2,'0') + '-' +
+      String(d.getHours()).padStart(2,'0') + String(d.getMinutes()).padStart(2,'0') + '.png';
+    const r = await fetch('/api/upload', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ name, data, dir: 'Pictures' })
+    }).then(x => x.json());
+    btn.textContent = r && r.ok ? 'Сохранено' : 'Ошибка';
+  } catch (e) {
+    btn.textContent = 'Ошибка';
+  }
+  setTimeout(() => { btn.disabled = false; btn.textContent = 'Сохранить'; }, 1600);
+});
+
+/* горячие клавиши: на машине с клавиатурой удобнее */
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key.toLowerCase() === 'z'){ e.preventDefault(); document.getElementById('undo').click(); }
+  if (e.key === 'e') setTool('erase');
+  if (e.key === 'b') setTool('brush');
+  if (e.key === 'l') setTool('line');
+});
+
+fit();
+window.addEventListener('resize', fit);
+</script>
+</body></html>
