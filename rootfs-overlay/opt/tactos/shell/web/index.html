@@ -628,6 +628,24 @@ body.kbd-open .win-body{ padding-bottom:230px }
 }
 
 
+.set-dim{color:var(--c-text-2);font-size:12px}
+.exp-search{display:flex;align-items:center;gap:6px;background:var(--c-card);
+  border:1px solid var(--c-border-strong); border-radius:8px; padding:0 9px; height:30px; min-width:150px}
+.exp-search svg{width:15px;height:15px;color:var(--c-text-2);flex:none}
+.exp-search input{border:0;background:none;color:inherit;font:inherit;font-size:13px;
+  outline:none;width:130px;height:100%}
+
+/* группы в «Все приложения» */
+.app-group-head{
+  grid-column:1 / -1;
+  font-size:12.5px; font-weight:650; letter-spacing:.2px;
+  color:var(--c-text-2);
+  padding:12px 4px 2px;
+  border-top:1px solid var(--c-border);
+  margin-top:6px;
+}
+.app-group-head:first-child{border-top:0; margin-top:0; padding-top:2px}
+
 /* ===== плавающая панель ===== */
 #taskbar.floating{
   left:12px; right:12px; bottom:10px;
@@ -837,6 +855,7 @@ body.kbd-open .win-body{ padding-bottom:230px }
     <button id="exp-back" title="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
     <button id="exp-home" title="Домашняя папка"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></button>
     <div class="path" id="exp-path">Домашняя папка</div>
+    <div class="exp-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="exp-q" placeholder="Найти файл" autocomplete="off"></div>
     <button id="exp-refresh" title="Обновить"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
   </div>
   <div class="exp-main">
@@ -1208,27 +1227,27 @@ const GRAD = {
 function ic(name, size){ return appIcon(GLYPH[name] || GLYPH.box, GRAD[name] || GRAD.box, size||28); }
 
 const APPS = {
-  files: {nm:'Проводник', ic:ic('folder',28), act:()=>openWin('win-files')},
-  edge: {nm:'Интернет', ic:ic('globe',28), act:()=>openBrowser()},
-  install: {nm:'Установка программ', ic:ic('box',28), act:()=>{openWin('win-install'); searchExe();}},
-  settings: {nm:'Параметры', ic:ic('gear',28), act:()=>openSettings()},
-  term: {nm:'Терминал', ic:ic('term',28), act:()=>openTerminal()},
-  calc: {nm:'Калькулятор', ic:ic('calc',28), act:()=>openWin('win-calc')},
-  notes: {nm:'Блокнот', ic:ic('notes',28), act:()=>{openWin('notes-win'); loadNotes();}},
-  update: {nm:'Обновления', ic:ic('update',28), act:()=>{openSettings(); setTab('update'); runUpdate();}},
+  files: {nm:'Проводник', ic:ic('folder',28), cat:'Система', act:()=>openWin('win-files')},
+  edge: {nm:'Интернет', ic:ic('globe',28), cat:'Интернет', act:()=>openBrowser()},
+  install: {nm:'Установка программ', ic:ic('box',28), cat:'Система', act:()=>{openWin('win-install'); searchExe();}},
+  settings: {nm:'Параметры', ic:ic('gear',28), cat:'Система', act:()=>openSettings()},
+  term: {nm:'Терминал', ic:ic('term',28), cat:'Система', act:()=>openTerminal()},
+  calc: {nm:'Калькулятор', ic:ic('calc',28), cat:'Инструменты', act:()=>openWin('win-calc')},
+  notes: {nm:'Блокнот', ic:ic('notes',28), cat:'Инструменты', act:()=>{openWin('notes-win'); loadNotes();}},
+  update: {nm:'Обновления', ic:ic('update',28), cat:'Система', act:()=>{openSettings(); setTab('update'); runUpdate();}},
   // Почта и Магазин раньше были пустышками: вместо приложения появлялось
   // всплывающее сообщение с обещанием. Теперь за ними стоят настоящие окна.
-  mail:  {nm:'Почта',  ic:ic('mail',28),  act:()=>openWebApp('mail')},
-  store: {nm:'Магазин',ic:ic('store',28), act:()=>openWin('win-install')},
-  image: {nm:'Фотографии', ic:ic('pic',28), act:()=>{openWin('win-files'); expGo(H('Pictures'));}},
-  games: {nm:'Игры', ic:ic('game',28), act:()=>openGames()},
-  browser: {nm:'Браузер', ic:ic('browser',28), act:()=>openBrowser()},
-  snip: {nm:'Экран-ножницы', ic:ic('snip',28), act:()=>openSnip()},
-  monitor: {nm:'Монитор системы', ic:ic('monitor',28), act:()=>openMonitor()},
-  weather: {nm:'Погода', ic:ic('weather',28), act:()=>openWeather()},
-  paint: {nm:'Рисование', ic:ic('paint',28), act:()=>openLazyWin('win-paint','paint-frame')},
-  music: {nm:'Студия', ic:ic('music',28), act:()=>openLazyWin('win-music','music-frame')},
-  setup: {nm:'Установка Flow', ic:ic('disk',28), act:()=>openSetup()}
+  mail:  {nm:'Почта',  ic:ic('mail',28), cat:'Интернет', act:()=>openWebApp('mail')},
+  store: {nm:'Магазин',ic:ic('store',28), cat:'Система', act:()=>openWin('win-install')},
+  image: {nm:'Фотографии', ic:ic('pic',28), cat:'Мультимедиа', act:()=>{openWin('win-files'); expGo(H('Pictures'));}},
+  games: {nm:'Игры', ic:ic('game',28), cat:'Игры', act:()=>openGames()},
+  browser: {nm:'Браузер', ic:ic('browser',28), cat:'Интернет', act:()=>openBrowser()},
+  snip: {nm:'Экран-ножницы', ic:ic('snip',28), cat:'Инструменты', act:()=>openSnip()},
+  monitor: {nm:'Монитор системы', ic:ic('monitor',28), cat:'Система', act:()=>openMonitor()},
+  weather: {nm:'Погода', ic:ic('weather',28), cat:'Интернет', act:()=>openWeather()},
+  paint: {nm:'Рисование', ic:ic('paint',28), cat:'Мультимедиа', act:()=>openLazyWin('win-paint','paint-frame')},
+  music: {nm:'Студия', ic:ic('music',28), cat:'Мультимедиа', act:()=>openLazyWin('win-music','music-frame')},
+  setup: {nm:'Установка Flow', ic:ic('disk',28), cat:'Система', act:()=>openSetup()}
 };
 
 /* ---------- игры и браузер ----------
@@ -1703,17 +1722,51 @@ const PINNED = ['files','edge','games','snip','paint','music','monitor','weather
    нажатие не делало ничего. Теперь она показывает полный список и обратно. */
 let allAppsMode = false;
 
-function renderStart(all){
-  const list = all ? Object.keys(APPS) : PINNED;
-  const p = $('#pinned'); p.innerHTML='';
-  list.forEach(k=>{
-    const a = APPS[k];
-    const b = el('button','pin');
-    b.dataset.app = k;
-    b.innerHTML = a.ic + `<span>${a.nm}</span>`;
-    b.addEventListener('click', ()=>{ closeFlies(); a.act(); });
-    p.appendChild(b);
+/* Порядок категорий в «Все приложения». Не по алфавиту: сначала то, с чего
+   чаще начинают работу (Интернет, Игры), системное — в конце. */
+const CAT_ORDER = ['Интернет','Игры','Мультимедиа','Инструменты','Система'];
+
+/* Было: «Все приложения» показывал Object.keys(APPS) — то есть порядок
+   объявления в коде. Он случайный по смыслу: Проводник, Интернет,
+   Установка программ, Параметры… Ни групп, ни алфавита, найти что-то
+   глазами можно было только перечитывая всё подряд.
+   Стало: группы по назначению, внутри группы — по алфавиту (ru). */
+function sortedApps(){
+  const out = [];
+  CAT_ORDER.forEach(cat => {
+    const inCat = Object.keys(APPS)
+      .filter(k => (APPS[k].cat || 'Система') === cat)
+      .sort((a, b) => APPS[a].nm.localeCompare(APPS[b].nm, 'ru'));
+    if (inCat.length) out.push({ cat, keys: inCat });
   });
+  // приложения без известной категории не теряем
+  const rest = Object.keys(APPS).filter(k => !CAT_ORDER.includes(APPS[k].cat || 'Система'));
+  if (rest.length) out.push({ cat:'Другое', keys: rest.sort((a,b)=>APPS[a].nm.localeCompare(APPS[b].nm,'ru')) });
+  return out;
+}
+
+function appTile(k){
+  const a = APPS[k];
+  const b = el('button','pin');
+  b.dataset.app = k;
+  b.innerHTML = a.ic + `<span>${a.nm}</span>`;
+  b.addEventListener('click', ()=>{ closeFlies(); a.act(); });
+  return b;
+}
+
+function renderStart(all){
+  const p = $('#pinned'); p.innerHTML='';
+
+  if (all){
+    sortedApps().forEach(group => {
+      const h = el('div','app-group-head');
+      h.textContent = group.cat;
+      p.appendChild(h);
+      group.keys.forEach(k => p.appendChild(appTile(k)));
+    });
+  } else {
+    PINNED.forEach(k => { if (APPS[k]) p.appendChild(appTile(k)); });
+  }
   const head = $('.start-head b');
   if (head) head.textContent = all ? 'Все приложения' : 'Закреплено';
   const ab = $('#all-apps');
@@ -1755,7 +1808,9 @@ const SEARCH_ALIASES = {
   mail:'почта mail email', store:'магазин store shop', image:'фотографии image photo',
   games:'игры тетрис сапёр сапер гонки games tetris sapper racer', browser:'браузер browser интернет',
   snip:'ножницы скриншот снимок screenshot snip',
-  monitor:'монитор ресурсы процессор cpu память ram диск monitor', weather:'погода прогноз weather'
+  monitor:'монитор ресурсы процессор cpu память ram диск monitor', weather:'погода прогноз weather',
+  paint:'рисование рисовать кисть paint draw', music:'студия музыка секвенсор бит music studio beat',
+  setup:'установка flow установить систему installer'
 };
 // «Все приложения» / «Назад» — переключение полно го списка
 $('#all-apps').addEventListener('click', ()=>{
@@ -1763,17 +1818,47 @@ $('#all-apps').addEventListener('click', ()=>{
   renderStart(allAppsMode);
 });
 
+/* Поиск в Пуске.
+   Было: искал только по закреплённым плиткам. Приложение, которое не
+   закреплено, найти было нельзя вообще — человек печатал «калькулятор» и
+   получал пустой экран, хотя программа есть.
+   Стало: ищем по всем приложениям, с учётом синонимов, и показываем
+   найденное списком. Пустой запрос возвращает обычный вид. */
 $('#start-q').addEventListener('input', e=>{
   const q = e.target.value.trim().toLowerCase();
-  document.querySelectorAll('#pinned .pin').forEach(p=>{
-    const key = p.dataset.app || '';
-    const hay = (p.textContent + ' ' + (SEARCH_ALIASES[key] || '') + ' ' + key).toLowerCase();
-    p.style.display = (!q || hay.includes(q)) ? '' : 'none';
-  });
-  // searching hides the "no matches" noise: collapse the pinned header if empty
-  const any = [...document.querySelectorAll('#pinned .pin')].some(p=>p.style.display !== 'none');
-  const head = document.querySelector('#pinned')?.previousElementSibling;
-  if (head) head.style.display = any ? '' : 'none';
+  const p = $('#pinned');
+  const head = $('.start-head b');
+  const ab = $('#all-apps');
+  const rec = $('#rec');
+
+  if (!q){
+    renderStart(allAppsMode);
+    if (head) head.style.display = '';
+    if (ab) ab.style.display = '';
+    if (rec) rec.style.display = allAppsMode ? 'none' : '';
+    return;
+  }
+
+  const hits = Object.keys(APPS).filter(k=>{
+    const hay = (APPS[k].nm + ' ' + (APPS[k].cat || '') + ' ' + (SEARCH_ALIASES[k] || '') + ' ' + k).toLowerCase();
+    return hay.includes(q);
+  }).sort((a,b)=>APPS[a].nm.localeCompare(APPS[b].nm,'ru'));
+
+  p.innerHTML = '';
+  p.style.display = '';
+  if (head) head.style.display = 'none';
+  if (ab) ab.style.display = 'none';
+  if (rec) rec.style.display = 'none';
+
+  if (!hits.length){
+    p.innerHTML = '<div class="notif-empty" style="grid-column:1/-1;padding:26px 0;text-align:center">' +
+      'Ничего не найдено</div>';
+    return;
+  }
+  const h = el('div','app-group-head');
+  h.textContent = 'Найдено: ' + hits.length;
+  p.appendChild(h);
+  hits.forEach(k => p.appendChild(appTile(k)));
 });
 
 /* ---------- quick settings ---------- */
@@ -2578,13 +2663,19 @@ async function loadSysInfo(){
   const d = await api('/api/info'); infoCache = d || {};
   const box = $('#about-box');
   if (box){
+    // Имя компьютера и пользователя берём из системы. Раньше здесь было
+    // жёстко вписано «Имя: tactos» — и после того, как человек назвал учётную
+    // запись по-своему, экран продолжал показывать чужое имя.
+    const uname = d.user || '—';
     box.innerHTML = `<h3>О системе</h3>
-      ${row('monitor','Устройство','Имя: tactos','')}
-      ${row('info','Версия', (d.os_name||'Flow') +
-          ' <span class="beta-badge">beta</span>', '')}
+      ${row('info','Система', (d.os_name||'Flow') +
+          ' <span class="beta-badge">beta</span>','')}
+      ${row('monitor','Пользователь', uname, `<span class="set-dim">${d.home || ''}</span>`)}
       ${row('term','Ядро', d.kernel||'—','')}
       ${row('update','Память', d.mem||'—','')}
-      ${row('power','Время работы', d.uptime||'—','')}`;
+      ${row('power','Время работы', d.uptime||'—','')}
+      ${row('desk','Процессор', d.cpu || '—','')}
+      ${row('disk','Накопитель', d.disk || '—','')}`;
   }
 }
 
@@ -2774,6 +2865,36 @@ async function expGo(path){
     b.addEventListener('click', ()=>expOpen(b.dataset.p, b.dataset.dir==='1'));
   });
 }
+/* Поиск файлов внутри Проводника.
+   Раньше найти файл можно было только открывая папки вручную: на машине
+   с сотнями файлов это бесполезно. Ищем по имени во всём домашнем
+   каталоге, свежие сверху; служебный кэш исключён на стороне сервера. */
+async function expSearch(){
+  const qEl = $('#exp-q');
+  const q = (qEl && qEl.value || '').trim();
+  const files = $('#exp-files');
+  if (!files) return;
+  if (q.length < 2){ expGo(expPath); return; }
+  files.innerHTML = '<div class="exp-empty">Ищу…</div>';
+  $('#exp-path').textContent = 'Поиск: ' + q;
+  const d = await api('/api/search?q=' + encodeURIComponent(q));
+  const list = (d && d.results) || [];
+  if (!list.length){
+    files.innerHTML = '<div class="exp-empty">Ничего не найдено</div>';
+    return;
+  }
+  files.innerHTML = list.map(e => {
+    const ico = e.dir ? svgFolder(42) : (/\.(exe|msi)$/i.test(e.name) ? svgExe(42) : svgDoc(42));
+    const sub = e.dir ? 'папка' : (e.size > 1048576
+      ? (e.size/1048576).toFixed(1) + ' МБ' : Math.max(1, Math.round(e.size/1024)) + ' КБ');
+    return `<button class="exp-item" data-p="${e.path.replace(/"/g,'&quot;')}" data-dir="${e.dir?1:0}">
+      ${ico}<div class="n">${e.name}</div><div class="s">${sub} · ${e.rel}</div></button>`;
+  }).join('');
+  files.querySelectorAll('.exp-item').forEach(b=>{
+    b.addEventListener('click', ()=>expOpen(b.dataset.p, b.dataset.dir==='1'));
+  });
+}
+
 async function expOpen(path, dir){
   if (dir) return expGo(path);
   if (/\.(exe|msi)$/i.test(path)){
@@ -2796,6 +2917,9 @@ $('#exp-back').addEventListener('click', ()=>{
   expGo(p);
 });
 $('#exp-home').addEventListener('click', ()=>expGo(HOME));
+$('#exp-q') && $('#exp-q').addEventListener('input', ()=>{ clearTimeout(window._expT);
+  window._expT = setTimeout(expSearch, 320); });
+$('#exp-q') && $('#exp-q').addEventListener('keydown', e=>{ if (e.key==='Enter') expSearch(); });
 $('#exp-refresh').addEventListener('click', ()=>expGo(expPath));
 
 /* ---------- install app ---------- */

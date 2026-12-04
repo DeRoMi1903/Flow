@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TactOS installer / программа установки TactOS.
+Flow installer / программа установки Flow.
 
 Runs from the live ISO. Copies the squashed system onto a real disk,
 then installs a GRUB bootloader (BIOS and/or UEFI), creates the user
@@ -166,7 +166,7 @@ def partition(disk):
     script = (
         "label: gpt\n"
         "start=1MiB, size=512MiB, type=uefi, name=ESP\n"
-        "type=linux, name=TactOS\n"
+        "type=linux, name=Flow\n"
     )
     p = run_root(["sgdisk", "--zap-all", disk])
     if p.returncode != 0:
@@ -179,7 +179,7 @@ def partition(disk):
     p = run_root(["sgdisk"] + [
         "-n", "1:1MiB:+512MiB", "-t", "1:ef00", "-c", "1:ESP",
         "-n", "2:0:+1MiB", "-t", "2:ef02", "-c", "2:BIOSBOOT",
-        "-n", "3:0:0", "-t", "3:8300", "-c", "3:TactOS", disk])
+        "-n", "3:0:0", "-t", "3:8300", "-c", "3:Flow", disk])
     if p.returncode != 0:
         fail("Не удалось разметить диск: " + (p.stderr or p.stdout))
     # Re-read the partition table. partprobe is the usual tool, but the image
@@ -209,7 +209,7 @@ def format_parts(esp, root):
     p = run_root(["mkfs.vfat", "-F32", "-n", "TACTOS_ESP", esp])
     if p.returncode != 0:
         fail("mkfs.vfat: " + p.stderr)
-    p = run_root(["mkfs.ext4", "-F", "-L", "TactOS", root])
+    p = run_root(["mkfs.ext4", "-F", "-L", "FLOW", root])
     if p.returncode != 0:
         fail("mkfs.ext4: " + p.stderr)
 
@@ -333,7 +333,7 @@ def make_fstab(esp, root):
         return p.stdout.strip()
     root_uuid, esp_uuid = uuid(root), uuid(esp)
     fstab = (
-        "# /etc/fstab — TactOS\n"
+        "# /etc/fstab — Flow\n"
         "UUID=%s  /          ext4   errors=remount-ro  0 1\n"
         "UUID=%s  /boot/efi  vfat   umask=0077         0 1\n"
         "tmpfs     /tmp       tmpfs  defaults,nosuid,nodev,size=2G  0 0\n"
@@ -370,11 +370,11 @@ def install_grub(esp, root, disk):
     # UEFI: grub-install can reach the ESP through the bind-mounted tree
     if os.path.exists("/sys/firmware/efi"):
         p = run_root(["chroot", "/mnt/tactos", "grub-install", "--target=x86_64-efi",
-                 "--efi-directory=/boot/efi", "--bootloader-id=TactOS",
+                 "--efi-directory=/boot/efi", "--bootloader-id=Flow",
                  "--recheck", "--no-nvram"])
         if p.returncode != 0:
             log("Предупреждение UEFI: " + (p.stderr or "")[:300])
-            if not os.path.exists("/mnt/tactos/boot/efi/EFI/TactOS/grubx64.efi"):
+            if not os.path.exists("/mnt/tactos/boot/efi/EFI/Flow/grubx64.efi"):
                 fail("GRUB не установился на EFI-раздел: " + (p.stderr or "")[:400])
     else:
         # BIOS: install to the protective MBR of the GPT disk
@@ -395,17 +395,17 @@ set timeout_style=hidden
 insmod all_video
 insmod gfxterm
 
-menuentry "TactOS" {
+menuentry "Flow" {
     linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro quiet splash loglevel=3 vt.global_cursor_default=0
     initrd /boot/initrd.img
 }
 
-menuentry "TactOS — безопасный режим" {
+menuentry "Flow — безопасный режим" {
     linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro nomodeset quiet splash loglevel=3
     initrd /boot/initrd.img
 }
 
-menuentry "TactOS — диагностика (без заставки)" {
+menuentry "Flow — диагностика (без заставки)" {
     linux /boot/vmlinuz root=UUID=__ROOT_UUID__ ro nomodeset loglevel=7
     initrd /boot/initrd.img
 }
@@ -463,7 +463,7 @@ def mark_installed(esp, account):
         # not present on every image), so create the account plainly and add the
         # groups one by one below.
         p = run_root(["chroot", "/mnt/tactos", "useradd", "-m", "-s", "/bin/bash",
-                      "-c", "TactOS user", user])
+                      "-c", "Flow user", user])
         if p.returncode != 0:
             fail("Не удалось создать пользователя %s: %s" % (user, p.stderr))
         # стартовые каталоги, чтобы Проводник сразу открывался куда надо
@@ -490,7 +490,7 @@ def mark_installed(esp, account):
         run_root(["chroot", "/mnt/tactos", "passwd", "-d", "root"])
 
     # ---- вход в установленной системе
-    # Экран входа TactOS включается сам, как только появился этот файл:
+    # Экран входа Flow включается сам, как только появился этот файл:
     # /etc/tactos-installed читает tactos-session и не поднимает greeter
     # в live-режиме. Дополнительно снимаем возможный отладочный флаг.
     run_root(["rm", "-f", "/mnt/tactos/etc/tactos-skip-greeter"])

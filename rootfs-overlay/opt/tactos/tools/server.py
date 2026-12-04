@@ -1410,8 +1410,28 @@ class Api(BaseHTTPRequestHandler):
             # installed — единственный признак, по которому оболочка решает,
             # показывать ли «Установить Flow» на рабочем столе. Файл ставит
             # установщик; на ISO его нет ни в live, ни до установки.
+            # Модель процессора и место на диске: без них экран «О системе»
+            # отвечал только на половину обычных вопросов.
+            cpu = "—"
+            try:
+                with open("/proc/cpuinfo") as f:
+                    for line in f:
+                        if line.startswith("model name"):
+                            cpu = line.split(":", 1)[1].strip()
+                            break
+            except OSError:
+                pass
+            disk = "—"
+            try:
+                st = os.statvfs("/")
+                total = st.f_blocks * st.f_frsize // (1024 ** 3)
+                free = st.f_bavail * st.f_frsize // (1024 ** 3)
+                disk = "{} ГБ, свободно {}".format(total, free)
+            except OSError:
+                pass
             return self._json({"os_name": "Flow {}".format(VERSION),
                                "kernel": kern, "mem": mem, "uptime": up,
+                               "cpu": cpu, "disk": disk,
                                "user": me, "home": user_home(me),
                                "installed": os.path.exists("/etc/tactos-installed")})
         if p == "/api/wired":
@@ -1488,6 +1508,39 @@ class Api(BaseHTTPRequestHandler):
                 return self._json({"error": "Нет доступа"})
             parent = os.path.dirname(path) or "/"
             return self._json({"entries": entries, "parent": parent})
+        if p == "/api/search":
+            # Поиск по имени файла во всём домашнем каталоге. Раньше найти
+            # файл можно было только открывая папки вручную одну за другой —
+            # на машине с сотнями файлов это бесполезно.
+            want = (q.get("q", [""])[0] or "").strip().lower()
+            if len(want) < 2:
+                return self._json({"results": [], "error": "минимум 2 символа"})
+            home = user_home()
+            base = os.path.dirname(home.rstrip("/"))
+            found = []
+            limit = 120
+            for root, dirs, files in os.walk(home):
+                # служебные каталоги не интересуют, иначе поиск тонет в кэше
+                dirs[:] = [d for d in dirs if d not in
+                           (".cache", ".local", "node_modules", ".git", "__pycache__")]
+                for name in files + dirs:
+                    if want in name.lower():
+                        full = os.path.join(root, name)
+                        rel = os.path.relpath(full, base)
+                        try:
+                            isdir = os.path.isdir(full)
+                            size = 0 if isdir else os.path.getsize(full)
+                            mt = os.path.getmtime(full)
+                        except OSError:
+                            continue
+                        found.append({"name": name, "path": full, "rel": rel,
+                                      "dir": isdir, "size": size, "mtime": int(mt)})
+                        if len(found) >= limit:
+                            break
+                if len(found) >= limit:
+                    break
+            found.sort(key=lambda x: (-x["mtime"]))
+            return self._json({"results": found[:limit], "truncated": len(found) >= limit})
         if p == "/api/read":
             path = os.path.normpath(q.get("path", [""])[0])
             try:

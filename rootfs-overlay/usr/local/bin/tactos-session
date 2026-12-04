@@ -26,7 +26,7 @@ if [ -r /etc/tactos-display ]; then
     case "$WANT_RES" in
         [0-9]*x[0-9]*)
             xrandr -s "$WANT_RES" 2>/dev/null && \
-                echo "TactOS: разрешение экрана $WANT_RES" >> /tmp/tactos-session.log
+                echo "Flow: разрешение экрана $WANT_RES" >> /tmp/tactos-session.log
             ;;
     esac
 fi
@@ -115,13 +115,13 @@ if [ -e /etc/tactos-installed ] && [ ! -e /etc/tactos-skip-greeter ] \
             chown "$WHO:$(id -g "$WHO")" "$XDG_RUNTIME_DIR" 2>/dev/null || true
             chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
 
-            echo "TactOS: сеанс переходит пользователю $WHO (XAUTHORITY=${XAUTHORITY:-нет})" \
+            echo "Flow: сеанс переходит пользователю $WHO (XAUTHORITY=${XAUTHORITY:-нет})" \
                 >> /tmp/tactos-session.log
             exec setpriv --reuid="$WHO" --regid="$(id -g "$WHO")" \
                  --init-groups /usr/local/bin/tactos-session
         fi
     fi
-    echo "TactOS: вход не выполнен, сеанс продолжен от root" >> /tmp/tactos-session.log
+    echo "Flow: вход не выполнен, сеанс продолжен от root" >> /tmp/tactos-session.log
 fi
 
 # offer the installer on an ISO boot (no-op on an installed system)
@@ -163,7 +163,7 @@ while [ ! -f /tmp/tactos-session-end ]; do
     if [ "$FAILS" -ge 5 ]; then
         command -v xmessage >/dev/null && \
             xmessage -center -buttons "Перезапустить:0" -default "Перезапустить" \
-            "TactOS: интерфейс остановился.\nЖурнал: /tmp/tactos-engine.log\nТапните «Перезапустить» или перезагрузите систему." \
+            "Flow: интерфейс остановился.\nЖурнал: /tmp/tactos-engine.log\nТапните «Перезапустить» или перезагрузите систему." \
             && FAILS=0
     fi
     sleep 3
