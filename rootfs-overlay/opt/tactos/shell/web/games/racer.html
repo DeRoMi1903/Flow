@@ -152,7 +152,8 @@ document.querySelectorAll('.touch button').forEach(b => {
   b.addEventListener('mouseup', () => keys[k] = false);
 });
 
-if ('ontouchstart' in window) document.getElementById('touch').classList.add('on');
+// Кнопки показываем при реальном касании, малом экране или включённом режиме.
+if ((navigator.maxTouchPoints||0)>0 || Math.min(innerWidth,innerHeight)<=700) document.getElementById('touch').classList.add('on');
 
 const $ = s => document.querySelector(s);
 
@@ -534,5 +535,6 @@ $('#go').addEventListener('click', () => {
 resize();
 requestAnimationFrame(tick);
 </script>
+<script src="touch-bridge.js"></script>
 </body>
 </html>

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>2048</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden;background:#12161f;color:#e9eef7;
+    font-family:system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+  .top{display:flex;gap:12px;align-items:center}
+  .score{background:#1b2230;border-radius:11px;padding:8px 16px;text-align:center;min-width:88px}
+  .score span{display:block;font-size:11px;color:#8a99ad;text-transform:uppercase;letter-spacing:.5px}
+  .score b{font-size:20px}
+  .btn{background:#2d6cf6;color:#fff;border:0;border-radius:11px;padding:11px 18px;
+    font:inherit;font-weight:600;cursor:pointer}
+  .btn.ghost{background:#1b2230;color:#dfe7f2}
+  #board{position:relative;background:#1b2230;border-radius:16px;padding:10px;touch-action:none;
+    box-shadow:0 18px 50px rgba(0,0,0,.45)}
+  .row{display:flex;gap:10px}
+  .row + .row{margin-top:10px}
+  .cell{width:82px;height:82px;border-radius:11px;background:#232b3b;display:flex;
+    align-items:center;justify-content:center;font-weight:800;font-size:30px;
+    transition:background .12s ease;color:#fff}
+  .v2{background:#374151}.v4{background:#4b5563}
+  .v8{background:#f59e0b}.v16{background:#f97316}.v32{background:#ef4444}
+  .v64{background:#dc2626}.v128{background:#a855f7;font-size:26px}
+  .v256{background:#9333ea;font-size:26px}.v512{background:#7c3aed;font-size:26px}
+  .v1024{background:#2563eb;font-size:22px}.v2048{background:#0ea5e9;font-size:22px}
+  .vbig{background:#0891b2;font-size:20px}
+  .over{position:fixed;inset:0;background:rgba(8,12,20,.84);display:none;place-items:center;z-index:20;
+    backdrop-filter:blur(6px)}
+  .over.on{display:grid}
+  .card{text-align:center;padding:26px 30px;background:#161d29;border-radius:18px;
+    border:1px solid rgba(255,255,255,.12);max-width:340px}
+  .card h2{margin:0 0 6px;font-size:20px}
+  .card p{margin:0 0 18px;color:#8a99ad;font-size:13.5px;line-height:1.5}
+  .hint{color:#8a99ad;font-size:13px}
+  @media (max-width:760px),(max-height:620px){
+    .cell{width:62px;height:62px;font-size:23px;border-radius:9px}
+    .v128,.v256,.v512{font-size:19px}.v1024,.v2048{font-size:16px}
+    .row{gap:7px}.row + .row{margin-top:7px}#board{padding:7px}
+  }
+</style></head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="score"><span>Счёт</span><b id="sc">0</b></div>
+    <div class="score"><span>Рекорд</span><b id="bs">0</b></div>
+    <button class="btn ghost" id="new">Заново</button>
+  </div>
+  <div id="board"></div>
+  <div class="hint">Свайп по полю или стрелки</div>
+</div>
+<div class="over" id="over">
+  <div class="card">
+    <h2 id="ov-t">Победа!</h2>
+    <p id="ov-p"></p>
+    <button class="btn" id="ov-b">Продолжить</button>
+  </div>
+</div>
+<script>
+/* 2048: 4×4, свайпы по полю — на сенсоре это самый естественный жест.
+   Ход считается отдельно для каждого направления, без анимации: главное —
+   чтобы на слабой машине игра не тормозила. */
+const SIZE = 4;
+let grid, score = 0, best = +(localStorage.getItem('flow.2048.best') || 0), won = false, done = false;
+const board = document.getElementById('board');
+
+document.getElementById('bs').textContent = best;
+
+function empty(){ return Array.from({length:SIZE}, () => Array(SIZE).fill(0)); }
+
+function addTile(){
+  const free = [];
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) if (!grid[y][x]) free.push([x,y]);
+  if (!free.length) return;
+  const [x,y] = free[Math.floor(Math.random()*free.length)];
+  grid[y][x] = Math.random() < 0.9 ? 2 : 4;
+}
+
+function render(){
+  board.innerHTML = '';
+  for (let y = 0; y < SIZE; y++){
+    const row = document.createElement('div'); row.className = 'row';
+    for (let x = 0; x < SIZE; x++){
+      const v = grid[y][x];
+      const c = document.createElement('div');
+      c.className = 'cell' + (v ? ' v' + (v <= 2048 ? v : 'big') : '');
+      c.textContent = v || '';
+      row.appendChild(c);
+    }
+    board.appendChild(row);
+  }
+  document.getElementById('sc').textContent = score;
+}
+
+function slide(line){
+  // сдвиг влево с объединением одинаковых пар
+  const nums = line.filter(v => v);
+  const out = [];
+  for (let i = 0; i < nums.length; i++){
+    if (nums[i] === nums[i+1]){ out.push(nums[i]*2); i++; }
+    else out.push(nums[i]);
+  }
+  while (out.length < SIZE) out.push(0);
+  return out;
+}
+
+function move(dirKey){
+  if (done) return;
+  const before = JSON.stringify(grid);
+  for (let i = 0; i < SIZE; i++){
+    let line;
+    if (dirKey === 'left')  line = grid[i].slice();
+    if (dirKey === 'right') line = grid[i].slice().reverse();
+    if (dirKey === 'up')    line = grid.map(r => r[i]);
+    if (dirKey === 'down')  line = grid.map(r => r[i]).reverse();
+
+    const res = slide(line);
+    for (let j = 0; j < SIZE; j++){
+      if (dirKey === 'left')  grid[i][j] = res[j];
+      if (dirKey === 'right') grid[i][SIZE-1-j] = res[j];
+      if (dirKey === 'up')    grid[j][i] = res[j];
+      if (dirKey === 'down')  grid[SIZE-1-j][i] = res[j];
+    }
+  }
+  if (JSON.stringify(grid) === before) return;   // ход ничего не изменил
+
+  score = grid.flat().reduce((a,b) => a+b, 0);
+  if (score > best){ best = score; localStorage.setItem('flow.2048.best', best);
+    document.getElementById('bs').textContent = best; }
+  addTile(); render();
+  if (!won && grid.flat().includes(2048)){ won = true; endGame('Победа!', 'Вы собрали 2048. Можно продолжать.'); }
+  else if (stuck()) endGame('Ходов нет', 'Поле заполнено. Счёт: ' + score + '.');
+}
+
+function stuck(){
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++){
+    if (!grid[y][x]) return false;
+    if (x+1 < SIZE && grid[y][x] === grid[y][x+1]) return false;
+    if (y+1 < SIZE && grid[y][x] === grid[y+1][x]) return false;
+  }
+  return true;
+}
+
+function endGame(title, text){
+  done = true;
+  document.getElementById('ov-t').textContent = title;
+  document.getElementById('ov-p').textContent = text;
+  document.getElementById('over').classList.add('on');
+}
+
+document.addEventListener('keydown', e => {
+  const m = {ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down'};
+  if (m[e.key]){ e.preventDefault(); move(m[e.key]); }
+});
+
+let sx = 0, sy = 0, tracking = false;
+board.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; tracking = true; });
+board.addEventListener('pointerup', e => {
+  if (!tracking) return; tracking = false;
+  const dx = e.clientX - sx, dy = e.clientY - sy;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+  move(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+});
+
+function start(){
+  grid = empty(); score = 0; won = false; done = false;
+  addTile(); addTile(); render();
+  document.getElementById('over').classList.remove('on');
+  document.getElementById('sc').textContent = '0';
+  document.getElementById('ov-b').textContent = 'Продолжить';
+}
+document.getElementById('new').addEventListener('click', start);
+document.getElementById('ov-b').addEventListener('click', () => {
+  if (done && document.getElementById('ov-t').textContent === 'Победа!'){
+    document.getElementById('over').classList.remove('on');
+    done = false;                       // продолжаем после 2048
+  } else start();
+});
+start();
+</script>
+</body></html>

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Пятнашки</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden;background:#101822;color:#e9eef7;
+    font-family:system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+  .top{display:flex;gap:14px;align-items:center;font-size:14px;color:#8fa0b6}
+  .top b{color:#e9eef7;font-size:17px}
+  .btn{background:#2d6cf6;color:#fff;border:0;border-radius:11px;padding:11px 18px;
+    font:inherit;font-weight:600;cursor:pointer}
+  .btn.ghost{background:#1c2734;color:#dfe7f2}
+  #board{display:grid;grid-template-columns:repeat(4,88px);grid-template-rows:repeat(4,88px);
+    gap:9px;background:#1c2734;padding:11px;border-radius:16px;touch-action:manipulation;
+    box-shadow:0 18px 50px rgba(0,0,0,.45)}
+  .tile{border:0;border-radius:12px;background:#2b3a4d;color:#eaf1fa;
+    font:800 30px/1 system-ui,sans-serif;cursor:pointer;transition:transform .1s,background .12s;
+    display:flex;align-items:center;justify-content:center}
+  .tile:active{transform:scale(.94)}
+  .tile.ok{background:#1f9d6b}
+  .tile.empty{background:transparent;pointer-events:none}
+  .over{position:fixed;inset:0;background:rgba(8,12,20,.84);display:none;place-items:center;z-index:20;
+    backdrop-filter:blur(6px)}
+  .over.on{display:grid}
+  .card{text-align:center;padding:26px 30px;background:#161f2b;border-radius:18px;
+    border:1px solid rgba(255,255,255,.12);max-width:340px}
+  .card h2{margin:0 0 6px;font-size:20px}
+  .card p{margin:0 0 18px;color:#8fa0b6;font-size:13.5px}
+  @media (max-width:760px),(max-height:620px){
+    #board{grid-template-columns:repeat(4,66px);grid-template-rows:repeat(4,66px);gap:7px;padding:8px}
+    .tile{font-size:23px;border-radius:9px}
+  }
+</style></head>
+<body>
+<div class="wrap">
+  <div class="top"><span>Ходы: <b id="mv">0</b></span><span>Время: <b id="tm">0:00</b></span>
+    <button class="btn ghost" id="new">Перемешать</button></div>
+  <div id="board"></div>
+</div>
+<div class="over" id="over">
+  <div class="card"><h2>Собрано!</h2><p id="res"></p>
+    <button class="btn" id="again">Ещё раз</button></div>
+</div>
+<script>
+/* Пятнашки: числа 1..15 и пустая клетка. Перемешивание делается только
+   легальными ходами — иначе половина раскладок нерешаема, и человек
+   честно собирает головоломку, у которой нет решения. */
+const N = 4;
+let tiles, moves = 0, t0 = 0, timer = null, running = false;
+const board = document.getElementById('board');
+
+function goalIndex(v){ return v - 1; }   // 1 -> 0 ... 15 -> 14, 0 (пусто) -> 15
+
+function solved(){
+  for (let i = 0; i < N*N - 1; i++) if (tiles[i] !== i + 1) return false;
+  return true;
+}
+
+function canMove(i){
+  const e = tiles.indexOf(0);
+  const ex = e % N, ey = (e / N) | 0;
+  const x = i % N, y = (i / N) | 0;
+  return Math.abs(ex - x) + Math.abs(ey - y) === 1;
+}
+
+function slide(i){
+  if (!running || !canMove(i)) return;
+  const e = tiles.indexOf(0);
+  [tiles[i], tiles[e]] = [tiles[e], tiles[i]];
+  moves++;
+  document.getElementById('mv').textContent = moves;
+  render();
+  if (solved()) finish();
+}
+
+function render(){
+  board.innerHTML = '';
+  tiles.forEach((v, i) => {
+    const b = document.createElement('button');
+    b.className = 'tile' + (v ? '' : ' empty') + (v && v === i + 1 ? ' ok' : '');
+    b.textContent = v || '';
+    b.addEventListener('click', () => slide(i));
+    board.appendChild(b);
+  });
+}
+
+function shuffle(){
+  tiles = [];
+  for (let i = 1; i < N*N; i++) tiles.push(i);
+  tiles.push(0);
+  // тысяча случайных легальных ходов — гарантирует решаемость
+  let prev = -1;
+  for (let k = 0; k < 1000; k++){
+    const e = tiles.indexOf(0);
+    const nbs = [];
+    const x = e % N, y = (e / N) | 0;
+    if (x > 0) nbs.push(e - 1);
+    if (x < N-1) nbs.push(e + 1);
+    if (y > 0) nbs.push(e - N);
+    if (y < N-1) nbs.push(e + N);
+    const pick = nbs.filter(n => n !== prev)[Math.floor(Math.random() * (nbs.filter(n => n !== prev).length))];
+    if (pick === undefined) continue;
+    [tiles[e], tiles[pick]] = [tiles[pick], tiles[e]];
+    prev = e;
+  }
+  moves = 0; t0 = Date.now(); running = true;
+  document.getElementById('mv').textContent = '0';
+  document.getElementById('over').classList.remove('on');
+  if (timer) clearInterval(timer);
+  timer = setInterval(() => {
+    const s = Math.floor((Date.now() - t0) / 1000);
+    document.getElementById('tm').textContent = Math.floor(s/60) + ':' + String(s%60).padStart(2,'0');
+  }, 500);
+  render();
+}
+
+function finish(){
+  running = false;
+  if (timer) clearInterval(timer);
+  const s = Math.floor((Date.now() - t0) / 1000);
+  document.getElementById('res').textContent =
+    'Ходов: ' + moves + ', время: ' + Math.floor(s/60) + ':' + String(s%60).padStart(2,'0') + '.';
+  document.getElementById('over').classList.add('on');
+}
+
+// стрелки тоже работают: на машине с клавиатурой это быстрее
+document.addEventListener('keydown', e => {
+  const dirs = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]};
+  const d = dirs[e.key];
+  if (!d) return;
+  e.preventDefault();
+  const e0 = tiles.indexOf(0), x = e0 % N, y = (e0 / N) | 0;
+  const nx = x + d[0], ny = y + d[1];
+  if (nx < 0 || ny < 0 || nx >= N || ny >= N) return;
+  slide(ny * N + nx);
+});
+
+document.getElementById('new').addEventListener('click', shuffle);
+document.getElementById('again').addEventListener('click', shuffle);
+shuffle();
+</script>
+</body></html>

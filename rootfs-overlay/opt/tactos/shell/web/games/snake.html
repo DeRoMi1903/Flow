@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Змейка</title>
+<style>
+  :root{--bg:#0a1420;--fg:#e8f1fb;--acc:#22d3a7;--dim:#7b8fa6}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--fg);
+    font-family:system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:8px;padding:8px;overflow:hidden}
+  .hud{display:flex;gap:22px;font-size:13px;color:var(--dim);flex:none}
+  .hud b{color:var(--fg);font-size:17px}
+  canvas{background:#0d1a28;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.5);touch-action:none;
+    display:block;width:min(60vmin,100vh - 250px,600px);height:min(60vmin,100vh - 250px,600px)}
+  .over{position:fixed;inset:0;background:rgba(6,12,20,.82);display:none;place-items:center;z-index:20;
+    backdrop-filter:blur(6px)}
+  .over.on{display:grid}
+  .card{text-align:center;padding:26px 30px;background:#111e2c;border-radius:18px;
+    border:1px solid rgba(255,255,255,.12);max-width:340px}
+  .card h2{margin:0 0 6px;font-size:20px}
+  .card p{margin:0 0 18px;color:var(--dim);font-size:13.5px;line-height:1.5}
+  .btn{background:var(--acc);color:#04231b;border:0;border-radius:11px;padding:12px 22px;
+    font:inherit;font-weight:700;cursor:pointer}
+  .btn.ghost{background:#1b2a3c;color:var(--fg);font-weight:500}
+  /* экранное управление — крупное, под палец */
+  .pad{display:none;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:7px;
+    margin-top:2px;flex:none}
+  .pad button{width:56px;height:56px;border-radius:16px;border:1px solid rgba(255,255,255,.14);
+    background:#16283a;color:var(--fg);font-size:22px;cursor:pointer;touch-action:manipulation}
+  .pad button:active{background:#22405c}
+  .pad .up{grid-area:1/2} .pad .left{grid-area:2/1} .pad .right{grid-area:2/3} .pad .down{grid-area:3/2}
+  html.touch-ui .pad{display:grid}
+  @media (pointer:coarse),(max-width:900px),(max-height:700px){ .pad{display:grid} }
+</style></head>
+<body>
+<div class="wrap">
+  <div class="hud"><span>Счёт: <b id="score">0</b></span><span>Рекорд: <b id="best">0</b></span><span id="lvl">Уровень 1</span></div>
+  <canvas id="cv" width="600" height="600"></canvas>
+  <div class="pad">
+    <button class="up" data-d="up">▲</button>
+    <button class="left" data-d="left">◀</button>
+    <button class="right" data-d="right">▶</button>
+    <button class="down" data-d="down">▼</button>
+  </div>
+</div>
+<div class="over on" id="over">
+  <div class="card">
+    <h2>Змейка</h2>
+    <p>Стрелки или свайп по полю. Собирайте ягоды и не врезайтесь в себя.</p>
+    <button class="btn" id="go">Играть</button>
+  </div>
+</div>
+<script>
+/* Змейка: поле 24×24, шаг ускоряется с уровнем. Управление — стрелки,
+   свайпы и крупные экранные кнопки: на сенсоре играть можно одной рукой. */
+const CV = document.getElementById('cv'), X = CV.getContext('2d');
+const N = 24, CELL = CV.width / N;
+let snake, dir, nextDir, food, score, best, timer = null, running = false, speed = 170;
+
+best = +(localStorage.getItem('flow.snake.best') || 0);
+document.getElementById('best').textContent = best;
+
+function reset(){
+  snake = [{x:11,y:12},{x:10,y:12},{x:9,y:12}];
+  dir = {x:1,y:0}; nextDir = {...dir};
+  score = 0; speed = 170;
+  placeFood();
+  setHud();
+}
+function setHud(){
+  document.getElementById('score').textContent = score;
+  document.getElementById('lvl').textContent = 'Уровень ' + (1 + Math.floor(score / 5));
+}
+function placeFood(){
+  do {
+    food = {x:Math.floor(Math.random()*N), y:Math.floor(Math.random()*N)};
+  } while (snake.some(s => s.x === food.x && s.y === food.y));
+}
+
+function step(){
+  if (nextDir.x !== -dir.x || nextDir.y !== -dir.y) dir = {...nextDir};
+  const head = {x:snake[0].x + dir.x, y:snake[0].y + dir.y};
+  if (head.x < 0 || head.y < 0 || head.x >= N || head.y >= N ||
+      snake.some((s,i) => i < snake.length-1 && s.x === head.x && s.y === head.y)){
+    return gameOver();
+  }
+  snake.unshift(head);
+  if (head.x === food.x && head.y === food.y){
+    score++; setHud(); placeFood();
+    if (score % 5 === 0){ speed = Math.max(70, speed - 12); restartTimer(); }
+  } else {
+    snake.pop();
+  }
+  draw();
+}
+
+function restartTimer(){
+  if (timer) clearInterval(timer);
+  timer = setInterval(step, speed);
+}
+
+function draw(){
+  X.fillStyle = '#0d1a28'; X.fillRect(0,0,CV.width,CV.height);
+  // сетка еле заметная: помогает целиться пальцем
+  X.strokeStyle = 'rgba(255,255,255,.035)'; X.lineWidth = 1;
+  for (let i = 1; i < N; i++){
+    X.beginPath(); X.moveTo(i*CELL,0); X.lineTo(i*CELL,CV.height); X.stroke();
+    X.beginPath(); X.moveTo(0,i*CELL); X.lineTo(CV.width,i*CELL); X.stroke();
+  }
+  // ягода
+  X.fillStyle = '#f43f5e';
+  X.beginPath();
+  X.arc(food.x*CELL + CELL/2, food.y*CELL + CELL/2, CELL*0.38, 0, Math.PI*2);
+  X.fill();
+  // змейка
+  snake.forEach((s,i) => {
+    X.fillStyle = i === 0 ? '#22d3a7' : 'rgba(34,211,167,' + Math.max(.35, 1 - i/(snake.length*1.4)) + ')';
+    const r = CELL*0.34, x = s.x*CELL + 1.5, y = s.y*CELL + 1.5, w = CELL - 3;
+    X.beginPath();
+    if (X.roundRect) X.roundRect(x, y, w, w, r); else X.rect(x, y, w, w);
+    X.fill();
+  });
+}
+
+function gameOver(){
+  clearInterval(timer); timer = null; running = false;
+  if (score > best){ best = score; localStorage.setItem('flow.snake.best', best);
+    document.getElementById('best').textContent = best; }
+  const o = document.getElementById('over');
+  o.querySelector('h2').textContent = 'Игра окончена';
+  o.querySelector('p').textContent = 'Счёт: ' + score + '. Рекорд: ' + best + '.';
+  o.querySelector('#go').textContent = 'Ещё раз';
+  o.classList.add('on');
+}
+
+function turn(d){
+  if (!running) return;
+  if (d === 'up' && dir.y === 0) nextDir = {x:0,y:-1};
+  if (d === 'down' && dir.y === 0) nextDir = {x:0,y:1};
+  if (d === 'left' && dir.x === 0) nextDir = {x:-1,y:0};
+  if (d === 'right' && dir.x === 0) nextDir = {x:1,y:0};
+}
+
+document.addEventListener('keydown', e => {
+  const map = {ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right',
+               w:'up', s:'down', a:'left', d:'right'};
+  if (map[e.key]){
+    e.preventDefault();
+    if (!running && e.key.startsWith('Arrow')) start();
+    turn(map[e.key]);
+  }
+  if (e.key === ' ' && !running) start();
+});
+document.querySelectorAll('.pad button').forEach(b => {
+  b.addEventListener('click', () => { if (!running) start(); turn(b.dataset.d); });
+});
+
+// свайп по полю — основной способ на сенсоре
+let sx = 0, sy = 0, swiping = false;
+CV.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; swiping = true; });
+CV.addEventListener('pointerup', e => {
+  if (!swiping) return; swiping = false;
+  const dx = e.clientX - sx, dy = e.clientY - sy;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 22) return;
+  if (!running) start();
+  turn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up'));
+});
+
+function start(){
+  document.getElementById('over').classList.remove('on');
+  reset(); draw(); running = true; restartTimer();
+}
+document.getElementById('go').addEventListener('click', start);
+reset(); draw();
+</script>
+</body></html>

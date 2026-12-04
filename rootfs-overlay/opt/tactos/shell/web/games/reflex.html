@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Реакция</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden;background:#0c131c;color:#e9eef7;
+    font-family:system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+  .wrap{height:100%;display:flex;flex-direction:column}
+  .hud{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;font-size:14px;color:#8fa0b6}
+  .hud b{color:#e9eef7;font-size:18px}
+  #field{flex:1;position:relative;display:grid;place-items:center;padding:16px}
+  #target{position:absolute;width:96px;height:96px;border-radius:50%;border:0;cursor:pointer;
+    background:radial-gradient(circle at 35% 30%,#5eead4,#0d9488);
+    box-shadow:0 10px 30px rgba(13,148,136,.55);display:none;touch-action:manipulation;
+    transition:transform .08s ease}
+  #target:active{transform:scale(.92)}
+  #say{text-align:center;font-size:20px;line-height:1.5;max-width:440px;pointer-events:none}
+  #say small{display:block;color:#8fa0b6;font-size:14px;margin-top:10px}
+  .over{position:fixed;inset:0;background:rgba(8,12,20,.86);display:none;place-items:center;z-index:20;
+    backdrop-filter:blur(6px)}
+  .over.on{display:grid}
+  .card{text-align:center;padding:28px 32px;background:#141d28;border-radius:18px;
+    border:1px solid rgba(255,255,255,.12);max-width:380px}
+  .card h2{margin:0 0 10px;font-size:22px}
+  .card p{margin:0 0 18px;color:#8fa0b6;font-size:14px;line-height:1.6}
+  .btn{background:#3b82f6;color:#fff;border:0;border-radius:11px;padding:13px 24px;
+    font:inherit;font-weight:600;cursor:pointer;min-height:48px}
+</style></head>
+<body>
+<div class="wrap">
+  <div class="hud">
+    <span>Попаданий: <b id="hits">0</b> / 10</span>
+    <span>Среднее: <b id="avg">—</b></span>
+    <span>Лучшее: <b id="best">—</b></span>
+  </div>
+  <div id="field">
+    <div id="say">Нажмите «Начать»<small>Кружок появится в случайном месте — коснитесь его как можно быстрее</small></div>
+    <button id="target" aria-label="Цель"></button>
+  </div>
+</div>
+<div class="over on" id="over">
+  <div class="card">
+    <h2>Реакция</h2>
+    <p>Десять кружков появляются в случайных местах поля. Коснитесь каждого как можно быстрее — считается время от появления до касания.</p>
+    <button class="btn" id="go">Начать</button>
+  </div>
+</div>
+<script>
+/* Реакция: 10 целей подряд, замер от появления до касания. Цель крупная
+   (96 px) — попасть пальцем легко, но она не занимает весь экран, иначе
+   игра теряет смысл. */
+const HITS = 10;
+let hits = 0, times = [], shownAt = 0, active = false;
+const target = document.getElementById('target');
+const field = document.getElementById('field');
+const say = document.getElementById('say');
+
+const best = +(localStorage.getItem('flow.reflex.best') || 0);
+document.getElementById('best').textContent = best ? best + ' мс' : '—';
+
+function place(){
+  const fr = field.getBoundingClientRect();
+  const size = 96;
+  const x = Math.random() * Math.max(0, fr.width - size - 32) + 16;
+  const y = Math.random() * Math.max(0, fr.height - size - 32) + 16;
+  target.style.left = x + 'px';
+  target.style.top = y + 'px';
+  target.style.display = 'block';
+  shownAt = performance.now();
+  active = true;
+}
+
+function next(){
+  if (hits >= HITS) return finish();
+  say.textContent = '';
+  setTimeout(place, 350 + Math.random() * 700);
+}
+
+function finish(){
+  active = false;
+  target.style.display = 'none';
+  const avg = Math.round(times.reduce((a,b) => a+b, 0) / times.length);
+  let bestNow = +localStorage.getItem('flow.reflex.best') || 0;
+  if (!bestNow || avg < bestNow){ localStorage.setItem('flow.reflex.best', avg); bestNow = avg; }
+  document.getElementById('best').textContent = bestNow + ' мс';
+  document.getElementById('avg').textContent = avg + ' мс';
+  const o = document.getElementById('over');
+  o.querySelector('h2').textContent = 'Средняя реакция: ' + avg + ' мс';
+  o.querySelector('p').textContent = 'Быстрее всего: ' + Math.min(...times) + ' мс. Рекорд: ' + bestNow + ' мс.';
+  o.querySelector('#go').textContent = 'Ещё раз';
+  o.classList.add('on');
+}
+
+target.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (!active) return;
+  active = false;
+  const dt = Math.round(performance.now() - shownAt);
+  times.push(dt);
+  hits++;
+  document.getElementById('hits').textContent = hits;
+  document.getElementById('avg').textContent =
+    Math.round(times.reduce((a,b) => a+b, 0) / times.length) + ' мс';
+  target.style.display = 'none';
+  next();
+});
+
+// касание мимо цели — не наказание, просто ничего не происходит
+field.addEventListener('pointerdown', () => {});
+
+function start(){
+  hits = 0; times = []; document.getElementById('hits').textContent = '0';
+  document.getElementById('avg').textContent = '—';
+  document.getElementById('over').classList.remove('on');
+  say.textContent = 'Приготовьтесь…';
+  next();
+}
+document.getElementById('go').addEventListener('click', start);
+</script>
+</body></html>

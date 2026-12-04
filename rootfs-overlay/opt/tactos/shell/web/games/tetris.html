@@ -47,7 +47,7 @@
     color:#fff; font-size:17px; cursor:pointer; font-family:inherit;
     touch-action:manipulation}
   .touch button:active{background:rgba(255,255,255,.2)}
-  @media (pointer:coarse){ .touch{display:flex} .wrap{padding-bottom:88px} }
+  @media (pointer:coarse), (max-width:900px), (max-height:700px){ .touch{display:flex} .wrap{padding-bottom:88px} }
 </style>
 </head>
 <body>
@@ -387,5 +387,6 @@ nextPiece = bagNext();
 drawNext();
 requestAnimationFrame(loop);
 </script>
+<script src="touch-bridge.js"></script>
 </body>
 </html>
